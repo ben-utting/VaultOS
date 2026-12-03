@@ -205,28 +205,32 @@ test('cursorTools runs in a folder when given one', async () => {
 });
 
 // cursorCheck: a fake CLI answering by folder, and a fake cursor-share.
-function checkWorld(t, { source = true, scratch = 'tools', home = 'tools', version = '2026.12.02-8b70b6c\n' } = {}) {
+function checkWorld(t, { source = true, scratch = 'tools', retry, home = 'tools', version = '2026.12.02-8b70b6c\n' } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cchk-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const check = path.join(dir, '.cache', 'vaultos', 'cursor-check');
   const ran = [];
   const shared = [];
+  const unshared = [];
   const say = (what) => (what === 'tools' ? { code: 0, stdout: 'Tools for cursor-outlook (2):\n- a', stderr: '' }
     : what === 'auth' ? { code: 1, stdout: "MCP 'cursor-outlook' requires authentication.\nPlease run: agent mcp login cursor-outlook", stderr: '' }
       : { code: 1, stdout: '', stderr: what });
   const run = async (cmd) => {
     ran.push(cmd);
     if (cmd === 'agent --version') return { code: 0, stdout: version, stderr: '' };
-    if (cmd.startsWith(`cd '${check}' && `)) return say(scratch);
+    if (cmd.startsWith(`cd '${check}' && `)) return say(shared.length > 1 && retry ? retry : scratch);
     if (cmd.startsWith(`cd '${dir}' && `)) return say(home);
     throw new Error(`unexpected ${cmd}`);
   };
   const shareLib = {
     findSource: (name, o) => { assert.deepEqual(o, { home: dir, env: {} }); return source ? { tokens: {} } : null; },
     share: (d, o) => { shared.push([d, o]); return { shared: o.names, skipped: [] }; },
+    projectRoot: (d) => d,
+    projectDir: (r, o) => { assert.deepEqual(o, { home: dir, env: {} }); return `${r}/P`; },
+    unshare: (name, o) => { unshared.push([name, o]); return 1; },
   };
   const go = () => cursorCheck({ run, id: 'cursor-outlook', label: 'Outlook (Cursor)', home: dir, env: {}, shareLib });
-  return { dir, check, ran, shared, go };
+  return { dir, check, ran, shared, unshared, go };
 }
 
 test('cursorCheck with no saved sign-in says so', async (t) => {
@@ -269,4 +273,12 @@ test('cursorCheck passes on another CLI error from home', async (t) => {
   assert.equal(res.ok, false);
   assert.equal(res.signedIn, null);
   assert.equal(res.error, 'Error: boom');
+});
+
+test("cursorCheck retries with the login's own copy before blaming Cursor, and clears the other copies", async (t) => {
+  const w = checkWorld(t, { scratch: 'auth', retry: 'tools', home: 'tools' });
+  const res = await w.go();
+  assert.equal(res.ok, true);
+  assert.deepEqual(w.shared[1], [w.check, { home: w.dir, env: {}, names: ['cursor-outlook'], from: `${w.dir}/P` }]);
+  assert.deepEqual(w.unshared, [['cursor-outlook', { home: w.dir, env: {}, except: `${w.dir}/P` }]]);
 });

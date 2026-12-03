@@ -166,3 +166,19 @@ test("Turn off removes Cursor's sign-in from every folder", async (t) => {
   await w.svc.disconnect('cursor-teams');
   for (const f of files) assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(f, 'utf8'))), ['other']);
 });
+
+test('signing in again clears older copies from other folders, so a revoked one never wins', async (t) => {
+  const w = world(t);
+  await w.svc.init();
+  const stale = path.join(w.home, '.cursor', 'projects', 'vault-card', 'mcp-auth.json');
+  fs.mkdirSync(path.dirname(stale), { recursive: true });
+  fs.writeFileSync(stale, JSON.stringify({ 'cursor-teams': { tokens: { access_token: 'revoked' } }, other: { tokens: {} } }));
+  const later = Date.now() / 1000 + 3600;
+  fs.utimesSync(stale, later, later);
+  await w.svc.cursorStart('cursor-teams');
+  w.signedIn(true);
+  await w.svc.cursorFinish('cursor-teams', { url: BACK });
+  assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(stale, 'utf8'))), ['other']);
+  const saved = path.join(w.home, '.cursor', 'projects', projectSlug(w.home), 'mcp-auth.json');
+  assert.ok(JSON.parse(fs.readFileSync(saved, 'utf8'))['cursor-teams'], "the login's own copy stays");
+});

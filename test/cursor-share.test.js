@@ -178,3 +178,22 @@ test('unshare removes the name from every project and keeps the rest', (t) => {
   assert.deepEqual(w.read(p('c')), { other: ENTRY(6) });
   assert.equal(fs.readFileSync(p('junk'), 'utf8'), '{"half');
 });
+
+test("unshare with except keeps that project's entry", (t) => {
+  const w = world(t, { projects: { home: { content: { 'cursor-outlook': ENTRY(1) } }, card: { content: { 'cursor-outlook': ENTRY(0), other: ENTRY(5) } } } });
+  const keep = path.join(w.home, '.cursor', 'projects', 'home');
+  assert.equal(unshare('cursor-outlook', { ...w.opts, except: keep }), 1);
+  assert.deepEqual(w.read(path.join(keep, 'mcp-auth.json')), { 'cursor-outlook': ENTRY(1) });
+  assert.deepEqual(w.read(path.join(w.home, '.cursor', 'projects', 'card', 'mcp-auth.json')), { other: ENTRY(5) });
+});
+
+test('findSource and share with from take the entry from that project only', (t) => {
+  const w = world(t, { projects: { home: { content: { 'cursor-outlook': ENTRY(1) }, mtime: 1000 }, stale: { content: { 'cursor-outlook': ENTRY(0) }, mtime: 2000 } } });
+  const from = path.join(w.home, '.cursor', 'projects', 'home');
+  assert.deepEqual(findSource('cursor-outlook', w.opts), ENTRY(0));
+  assert.deepEqual(findSource('cursor-outlook', { ...w.opts, from }), ENTRY(1));
+  const dir = path.join(w.home, 'card');
+  fs.mkdirSync(dir);
+  share(dir, { ...w.opts, names: ['cursor-outlook'], from });
+  assert.deepEqual(w.read(w.fileOf(dir)), { 'cursor-outlook': ENTRY(1) });
+});
