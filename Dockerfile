@@ -26,6 +26,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bash git less procps ca-certificates curl tini python3 python3-pip python3-venv libicu72 \
   && rm -rf /var/lib/apt/lists/*
 ENV CHROMIUM_PATH=/usr/bin/chromium
+# Network tools for the terminal, so you or an agent can check what the machine can reach:
+# nslookup/dig/host, ping, traceroute, mtr, ip/ss, nc and ssh. Their own layer, so adding one
+# here never rebuilds the Chromium layer above.
+# ping and mtr run as the vaultos user through Docker's unprivileged ICMP (ping_group_range),
+# with the file capability these packages set as the fallback.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bind9-dnsutils iputils-ping traceroute mtr-tiny iproute2 netcat-openbsd openssh-client \
+  && rm -rf /var/lib/apt/lists/*
 # yt-dlp: Learn mode's YouTube transcripts (lib/learn-youtube.js). The release zipapp runs on the python3 above and
 # uses node as its JavaScript runtime. Pinned and checksum-checked: to update, bump both values from the release's
 # SHA2-256SUMS (the line for `yt-dlp`) and rebuild.

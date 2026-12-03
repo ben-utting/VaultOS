@@ -10,6 +10,10 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${VAULTOS_PORT:-7684}:8080"
+    # Lets the terminal reach programs running on this computer at host.docker.internal.
+    # Docker Desktop has this name already; Docker Engine on Linux needs the line.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - "${VAULT_PATH:?Set VAULT_PATH in .env to the folder VaultOS should use}:/vault"
       - vaultos-home:/home/vaultos

@@ -91,6 +91,8 @@ Your notes and settings are kept. VaultOS starts again whenever Docker Desktop d
 
 **Behind a work proxy?** If installing an agent fails with `self-signed certificate in certificate chain`, your network inspects HTTPS. Save its root certificate into the `certs` folder ([certs/README.md](certs/README.md) shows how) and run `docker compose up -d`.
 
+**Network checks from a terminal.** VaultOS uses your computer's connection, so a terminal resolves and reaches what your computer can, VPN included. `nslookup`, `dig`, `ping`, `traceroute`, `mtr`, `nc`, `ip`, `ss` and `ssh` are installed. To reach something running on your computer itself, use `host.docker.internal` as the address (for example `nc -zv host.docker.internal 3000`). A Windows firewall may still block a port it hasn't allowed.
+
 A work OneDrive folder is usually called `OneDrive - <Company>`; use the path File Explorer shows. In OneDrive, right-click the folder and pick **Always keep on this device**, or the container may see empty placeholder files.
 
 **macOS or Linux:** the same steps, with `git clone https://github.com/ben-utting/VaultOS.git ~/vaultos` and `echo "VAULT_PATH=$HOME/VaultOS" > .env`.
