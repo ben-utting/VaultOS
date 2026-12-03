@@ -78,7 +78,15 @@ To sign in, pick the card and select **Turn on and sign in**. The Cursor CLI's s
 2. Your browser lands on a page that doesn't load, at `localhost:8787`. That's expected.
 3. Copy that page's whole address, paste it into the card and select **Finish sign-in**.
 
-VaultOS checks that the address belongs to the sign-in it started, hands it to the waiting Cursor CLI, and doesn't keep it. Cursor holds that sign-in, not VaultOS: **Turn off** takes the entry out of Cursor's config, and Cursor keeps its sign-in. The Cursor CLI asks you once to approve each server it hasn't used in a folder before.
+VaultOS checks that the address belongs to the sign-in it started, hands it to the waiting Cursor CLI, and doesn't keep it. Cursor holds that sign-in, not VaultOS.
+
+### Every folder
+
+The Cursor CLI keeps a sign-in for each project: the git repository it starts in, or else the folder itself. Your vault isn't a git repository, so every card's folder counts as a project of its own. When you type `agent` (or `cursor-agent`) in a VaultOS terminal, and when **Start agent** does, VaultOS first copies your sign-in into the Cursor project of the folder it starts in. One sign-in then works in every folder.
+
+It doesn't reach automations (they never get Cursor's own connectors), Cursor started outside a VaultOS terminal, or `agent --workspace` pointing at another folder.
+
+**Test** copies the sign-in into a folder of its own and asks the Cursor CLI for the tools there, so it checks what an agent in a card's folder gets. **Turn off** takes the entry out of Cursor's config and removes the sign-in from every folder, so turning it on again means signing in again.
 
 ## When it doesn't work
 
@@ -87,6 +95,7 @@ VaultOS checks that the address belongs to the sign-in it started, hands it to t
 - **"Ask an admin to grant consent for …"**, or Microsoft's page asks for admin approval: see [Consent](#consent).
 - **"The … sign-in has run out"**: your organisation ended the sign-in (a password change, an inactive token or a policy). Select **Sign in again**.
 - **"… wasn't found, or you aren't in it"**: the agent asked for a chat, message or event that isn't yours, or an id that didn't come from the list tools.
+- **"… didn't accept the shared sign-in"** (Cursor's own connectors): you're signed in, but the installed Cursor CLI saves sign-ins differently from what VaultOS expects, so VaultOS can't share yours with other folders. Until VaultOS catches up, sign in from the folder you need with `agent mcp login <name>` (for example `agent mcp login cursor-outlook`), and report it as a VaultOS issue.
 - **An agent doesn't show the connector**: VaultOS never overwrites an entry an agent already has under the same name, and leaves a config file alone if it can't read it (for example a `.jsonc` file with comments). The connector's card says which agent and why.
 
 Teams transcripts is a separate connector with its own sign-in and permissions. It can use the same app registration too.

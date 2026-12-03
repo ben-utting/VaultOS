@@ -911,7 +911,9 @@ test("Cursor's own, on but not signed in, and signed in", () => {
   assert.match(html, /Signed in through Cursor/);
   assert.match(html, /Tested just now: Teams \(Cursor\) answered</);
   assert.doesNotMatch(html, /null tools/);
-  assert.match(html, /Cursor keeps its own sign-in/);
+  assert.match(html, /VaultOS shares this sign-in with every folder you start Cursor in from a VaultOS terminal\./);
+  assert.match(html, /removes its sign-in from every folder, so turning it on again means signing in again\./);
+  assert.doesNotMatch(html, /Cursor keeps its own sign-in/);
   html = C.paneHtml({ view: cuView({ needsCursor: true }), picked: 'cursor-teams' });
   assert.match(html, /Install the Cursor CLI first/);
   assert.doesNotMatch(html, /data-act="cu-start"/);

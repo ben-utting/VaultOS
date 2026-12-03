@@ -554,10 +554,10 @@
     }
     if (c.state === 'connected' || c.state === 'error') {
       const tested = testedLine(c, now, c.label);
-      return `<ul class="ap-facts">${facts.join('')}<li>Signed in through Cursor</li>${tested ? `<li>${esc(tested)}</li>` : ''}</ul>${asks}`
+      return `<ul class="ap-facts">${facts.join('')}<li>Signed in through Cursor</li><li>VaultOS shares this sign-in with every folder you start Cursor in from a VaultOS terminal.</li>${tested ? `<li>${esc(tested)}</li>` : ''}</ul>${asks}`
         + err + agentRowsHtml(c)
         + `<div class="ap-btns">${btn('test', 'Test')}${btn('cu-start', 'Sign in again')}${btn('disconnect', 'Turn off', ' danger')}</div>${errP(st, 'actions')}${errP(st, 'cu')}`
-        + `<p class="cx-muted">${esc("Turning it off takes it out of Cursor's config. Cursor keeps its own sign-in.")}</p>`;
+        + `<p class="cx-muted">${esc("Turning it off takes it out of Cursor's config and removes its sign-in from every folder, so turning it on again means signing in again.")}</p>`;
     }
     return `<ul class="ap-facts">${facts.join('')}${on ? '<li>Added to Cursor, not signed in yet.</li>' : ''}</ul>${asks}${err}`
       + (on ? agentRowsHtml(c) : '')
