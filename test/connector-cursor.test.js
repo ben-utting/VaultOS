@@ -4,7 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const EventEmitter = require('node:events');
 const { PassThrough } = require('node:stream');
-const { createCursorLogins, cursorTools, readLink, scrub } = require('../lib/connector-cursor');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createCursorLogins, cursorTools, cursorCheck, readLink, scrub } = require('../lib/connector-cursor');
 
 const LINK = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?response_type=code&client_id=aaaaaaaa-0000-0000-0000-000000000000'
   + '&code_challenge=cc&code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A8787%2Fcallback&state=st4te&scope=offline_access';
@@ -193,4 +196,77 @@ test('status while waiting says when it started', async () => {
   await L.start('cursor-teams');
   assert.equal(L.status('cursor-teams').startedAt, 42);
   L.cancel('cursor-teams');
+});
+
+test('cursorTools runs in a folder when given one', async () => {
+  let got;
+  await cursorTools(async (cmd) => { got = cmd; return { code: 0, stdout: 'Tools for cursor-teams', stderr: '' }; }, 'cursor-teams', 'Teams (Cursor)', '/a b');
+  assert.equal(got, "cd '/a b' && agent mcp list-tools 'cursor-teams'");
+});
+
+// cursorCheck: a fake CLI answering by folder, and a fake cursor-share.
+function checkWorld(t, { source = true, scratch = 'tools', home = 'tools', version = '2026.12.02-8b70b6c\n' } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cchk-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const check = path.join(dir, '.cache', 'vaultos', 'cursor-check');
+  const ran = [];
+  const shared = [];
+  const say = (what) => (what === 'tools' ? { code: 0, stdout: 'Tools for cursor-outlook (2):\n- a', stderr: '' }
+    : what === 'auth' ? { code: 1, stdout: "MCP 'cursor-outlook' requires authentication.\nPlease run: agent mcp login cursor-outlook", stderr: '' }
+      : { code: 1, stdout: '', stderr: what });
+  const run = async (cmd) => {
+    ran.push(cmd);
+    if (cmd === 'agent --version') return { code: 0, stdout: version, stderr: '' };
+    if (cmd.startsWith(`cd '${check}' && `)) return say(scratch);
+    if (cmd.startsWith(`cd '${dir}' && `)) return say(home);
+    throw new Error(`unexpected ${cmd}`);
+  };
+  const shareLib = {
+    findSource: (name, o) => { assert.deepEqual(o, { home: dir, env: {} }); return source ? { tokens: {} } : null; },
+    share: (d, o) => { shared.push([d, o]); return { shared: o.names, skipped: [] }; },
+  };
+  const go = () => cursorCheck({ run, id: 'cursor-outlook', label: 'Outlook (Cursor)', home: dir, env: {}, shareLib });
+  return { dir, check, ran, shared, go };
+}
+
+test('cursorCheck with no saved sign-in says so', async (t) => {
+  const w = checkWorld(t, { source: false });
+  assert.deepEqual(await w.go(), { ok: false, tools: 0, signedIn: false, error: "You haven't signed in to Outlook (Cursor) yet. Select Sign in." });
+  assert.deepEqual(w.ran, []);
+});
+
+test('cursorCheck shares into the check folder and lists tools there', async (t) => {
+  const w = checkWorld(t);
+  const res = await w.go();
+  assert.equal(res.ok, true);
+  assert.equal(res.signedIn, true);
+  assert.deepEqual(w.shared, [[w.check, { home: w.dir, env: {}, names: ['cursor-outlook'] }]]);
+  assert.equal(fs.statSync(w.check).mode & 0o777, 0o700);
+  assert.deepEqual(w.ran, [`cd '${w.check}' && agent mcp list-tools 'cursor-outlook'`]);
+});
+
+test('cursorCheck tells a rejected copy from an expired sign-in', async (t) => {
+  const w = checkWorld(t, { scratch: 'auth', home: 'tools' });
+  assert.deepEqual(await w.go(), {
+    ok: false, tools: 0, signedIn: true,
+    error: "You're signed in, but Cursor CLI 2026.12.02-8b70b6c didn't accept the shared sign-in, so agents in card folders can't use Outlook (Cursor). Cursor may have changed how it saves sign-ins.",
+  });
+  for (const version of ['', 'weird version!\n']) {
+    const v = checkWorld(t, { scratch: 'auth', home: 'tools', version });
+    assert.equal((await v.go()).error,
+      "You're signed in, but this Cursor CLI version didn't accept the shared sign-in, so agents in card folders can't use Outlook (Cursor). Cursor may have changed how it saves sign-ins.");
+  }
+});
+
+test('cursorCheck says an expired sign-in needs signing in again', async (t) => {
+  const w = checkWorld(t, { scratch: 'auth', home: 'auth' });
+  assert.deepEqual(await w.go(), { ok: false, tools: 0, signedIn: false, error: 'Your Outlook (Cursor) sign-in has expired or was revoked. Select Sign in again.' });
+});
+
+test('cursorCheck passes on another CLI error from home', async (t) => {
+  const w = checkWorld(t, { scratch: 'auth', home: 'Error: boom' });
+  const res = await w.go();
+  assert.equal(res.ok, false);
+  assert.equal(res.signedIn, null);
+  assert.equal(res.error, 'Error: boom');
 });

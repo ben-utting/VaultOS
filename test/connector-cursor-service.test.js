@@ -9,6 +9,7 @@ const path = require('node:path');
 const EventEmitter = require('node:events');
 const { PassThrough } = require('node:stream');
 const { createConnectorService } = require('../lib/connector-service');
+const { SHARED, projectSlug } = require('../lib/cursor-share');
 
 const TENANT = '11111111-2222-3333-4444-555555555555';
 const CLIENT = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -40,7 +41,7 @@ function world(t, { agents = ['cursor', 'copilot', 'opencode'] } = {}) {
     return reply(404, {});
   };
   let toolsOut = "MCP 'cursor-teams' requires authentication.";
-  const run = async (cmd) => (cmd.startsWith('agent mcp list-tools') ? { code: 0, stdout: toolsOut, stderr: '' } : { code: 0, stdout: '', stderr: '' });
+  const run = async (cmd) => (cmd.includes('agent mcp list-tools') ? { code: 0, stdout: toolsOut, stderr: '' } : { code: 0, stdout: '', stderr: '' });
   const svc = createConnectorService({
     home, port: 8080, env: {}, fetch, run, spawn, now: () => 1000000, sleep: () => new Promise((r) => setImmediate(r)),
     installedAgents: async () => agents,
@@ -51,7 +52,15 @@ function world(t, { agents = ['cursor', 'copilot', 'opencode'] } = {}) {
     opencode: () => JSON.parse(fs.readFileSync(path.join(home, '.config/opencode/opencode.json'), 'utf8')).mcp,
   };
   const row = async (id) => (await svc.view()).connectors.find((c) => c.id === id);
-  return { svc, home, files, row, spawned, forwarded, signedIn: (yes) => { toolsOut = yes ? 'Tools:\n- list_chats' : "MCP 'cursor-teams' requires authentication."; } };
+  // Cursor's saved sign-in, where the CLI's login from home writes it (lib/cursor-share reads it from there).
+  const saved = path.join(home, '.cursor', 'projects', projectSlug(home), 'mcp-auth.json');
+  const signedIn = (yes) => {
+    toolsOut = yes ? 'Tools:\n- list_chats' : "MCP 'cursor-teams' requires authentication.";
+    if (!yes) { fs.rmSync(saved, { force: true }); return; }
+    fs.mkdirSync(path.dirname(saved), { recursive: true });
+    fs.writeFileSync(saved, JSON.stringify(Object.fromEntries(SHARED.map((n) => [n, { tokens: { access_token: 'a', refresh_token: 'r' } }]))));
+  };
+  return { svc, home, files, row, spawned, forwarded, signedIn };
 }
 
 async function signInChats(svc) {
@@ -143,4 +152,17 @@ test("Cursor's own needs the Cursor CLI, and only Cursor's own take the Cursor s
   await v.svc.init();
   await assert.rejects(() => v.svc.cursorStart('teamschats'), /isn't one of Cursor's own connectors/);
   await assert.rejects(() => v.svc.cursorStart('constructor'), /Unknown connector/);
+});
+
+test("Turn off removes Cursor's sign-in from every folder", async (t) => {
+  const w = world(t);
+  await w.svc.init();
+  await w.svc.enable('cursor-teams');
+  const files = ['one', 'two'].map((p) => path.join(w.home, '.cursor', 'projects', p, 'mcp-auth.json'));
+  for (const f of files) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, JSON.stringify({ 'cursor-teams': { tokens: { access_token: 'a' } }, other: { tokens: {} } }));
+  }
+  await w.svc.disconnect('cursor-teams');
+  for (const f of files) assert.deepStrictEqual(Object.keys(JSON.parse(fs.readFileSync(f, 'utf8'))), ['other']);
 });
