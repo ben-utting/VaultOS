@@ -78,7 +78,7 @@ Register an app for it, separate from the one for your mailbox:
 
 What an agent can do is the smaller of two things: the permissions your app has, and your own Entra roles (with PIM, only the roles you have activated). Microsoft allows 100 requests a minute per person.
 
-**Allow changes** is off at first: agents see only `microsoft_graph_get`, `microsoft_graph_list_properties` and `microsoft_graph_suggest_queries`. Turned on, they also get `microsoft_graph_post`, `_put`, `_patch` and `_delete` and `request_access`, provided your app has write permissions. Microsoft still asks you to confirm every change inside the agent, and refuses the change when the agent can't ask. Automations always get the read-only list.
+**Allow changes** is off at first: agents see only `microsoft_graph_get`, `microsoft_graph_list_properties` and `microsoft_graph_suggest_queries`. Turned on, they also get `microsoft_graph_post`, `_put`, `_patch` and `_delete` and `request_access`, provided your app has write permissions. Microsoft still asks you to confirm every change inside the agent, and refuses the change when the agent can't ask. Automations always get the read-only list. Signing out keeps the setting; signing in with a different tenant or app turns it off again.
 
 ## Work IQ
 

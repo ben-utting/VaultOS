@@ -116,3 +116,47 @@ test("at start the service forgets them: Cursor's VaultOS-written entry goes, a 
   assert.equal(svc.needsAttention(), false);
   assert.ok(!(await svc.view()).connectors.some((c) => c.id.startsWith('cursor-')));
 });
+
+test("a newer release's connector record is kept: only the removed Cursor connectors are forgotten", async (t) => {
+  const h = home(t);
+  seedStore(h, { 'future-x': { method: 'token', needsSignIn: true }, 'cursor-teams': { method: 'cursor' } });
+  const store = createStore({ home: h });
+  await store.load();
+  const res = await forgetRemoved({ store, home: h, env: {}, known, log: () => {} });
+  assert.deepEqual(res.records, ['cursor-teams']);
+  assert.deepEqual(Object.keys(store.get().connectors), ['future-x']);
+});
+
+test('a project file that cannot be rewritten keeps the removed record, so the next start tries again', async (t) => {
+  const h = home(t);
+  seedStore(h, { 'cursor-outlook': { method: 'cursor', needsSignIn: true } });
+  const good = seedProject(h, 'good', { 'cursor-outlook': SIGNIN });
+  const bad = seedProject(h, 'bad', { 'cursor-outlook': SIGNIN, 'other-server': SIGNIN });
+  const store = createStore({ home: h });
+  await store.load();
+  const logs = [];
+  const failing = (f, obj) => { if (f === bad) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' }); fs.writeFileSync(f, JSON.stringify(obj)); };
+  const first = await forgetRemoved({ store, home: h, env: {}, known, log: (m) => logs.push(m), write: failing });
+  assert.deepEqual(first, { records: [], files: 1 });
+  assert.deepEqual(read(good), {});
+  assert.ok(Object.hasOwn(store.get().connectors, 'cursor-outlook'), 'kept for the next start');
+  assert.equal(logs.length, 1);
+  assert.match(logs[0], /ENOSPC/);
+  const second = await forgetRemoved({ store, home: h, env: {}, known, log: () => {} });
+  assert.deepEqual(second, { records: ['cursor-outlook'], files: 1 });
+  assert.deepEqual(read(bad), { 'other-server': SIGNIN });
+  assert.deepEqual(Object.keys(store.get().connectors), []);
+});
+
+test('a record this version has no card for never asks for attention, and stays for the release that knows it', async (t) => {
+  const h = home(t);
+  seedStore(h, { 'future-x': { method: 'token', needsSignIn: true } });
+  const svc = createConnectorService({
+    home: h, port: 8080, env: {}, fetch: async () => { throw new Error('no network'); },
+    run: async () => ({ code: 1, stdout: '', stderr: '' }), installedAgents: async () => [],
+  });
+  await svc.init();
+  assert.equal(svc.needsAttention(), false);
+  assert.ok(!(await svc.view()).connectors.some((c) => c.id === 'future-x'));
+  assert.ok(Object.hasOwn(read(path.join(h, '.vaultos', 'connectors.json')).connectors, 'future-x'));
+});

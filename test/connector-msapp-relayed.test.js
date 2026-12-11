@@ -28,7 +28,7 @@ const settle = () => new Promise((r) => setTimeout(r, 2));
 const json = (status, body, headers = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', ...headers } });
 
 // A fake Microsoft: the login side, and both MCP servers. Tokens rotate on refresh; the MCP side takes only a live
-// access token. s.mcp401 = n: the next n MCP calls answer 401. s.refresh = 'refuse': the next refresh is invalid_grant.
+// access token. s.mcp401 = n: the next n MCP calls answer 401. s.mcp403: every MCP call answers 403. s.refresh = 'refuse': the next refresh is invalid_grant.
 function fakeNet(s = {}) {
   s.log = []; s.calls = []; s.issued = new Set(); s.n = 0; s.mcp401 = s.mcp401 || 0;
   const issue = () => { s.n++; const at = jwt(s.n); s.issued.add(at); return { access_token: at, refresh_token: `rt-${s.n}`, expires_in: 3600 }; };
@@ -49,6 +49,7 @@ function fakeNet(s = {}) {
         if (s.mcp401 > 0) s.mcp401--;
         return json(401, { error: 'InvalidAuthenticationToken' }, { 'www-authenticate': 'Bearer resource_metadata="x"' });
       }
+      if (s.mcp403) return json(403, { error: { code: 'Forbidden', message: 'Forbidden' } });
       const msg = JSON.parse(String(init.body));
       if (msg.method === 'initialize') return json(200, { jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake' } } }, { 'mcp-session-id': 'sess' });
       if (msg.id === undefined) return new Response(null, { status: 202 });
@@ -224,6 +225,29 @@ test('sign out keeps the IDs and Allow changes, and the relay answers the sign-i
   assert.equal(r.json.result.tools[0].description, messages.notConnected('Microsoft IT Admin'));
   await signIn(svc, 'itadmin');
   assert.equal(record(home, 'itadmin').allowChanges, true, 'signing in again keeps the setting');
+});
+
+test('signing in with a different tenant or app turns Allow changes off', async (t) => {
+  const { svc, home } = await setup(t);
+  await signIn(svc, 'itadmin');
+  await svc.settings('itadmin', { allowChanges: true });
+  const OTHER = '99999999-8888-7777-6666-555555555555';
+  await svc.msappStart('itadmin', { tenantId: OTHER, clientId: CLIENT });
+  await untilDone(svc, 'itadmin');
+  assert.equal(record(home, 'itadmin').tenantId, OTHER);
+  assert.notEqual(record(home, 'itadmin').allowChanges, true);
+  assert.equal((await row(svc, 'itadmin')).allowChanges, false);
+});
+
+test('Work IQ answering 403 says what to check instead of a bare status', async (t) => {
+  const net = fakeNet({ mcp403: true });
+  const { svc } = await setup(t, net);
+  await signIn(svc, 'workiq');
+  const v = await row(svc, 'workiq');
+  assert.equal(v.lastTest.ok, false);
+  assert.doesNotMatch(v.lastTest.error, /answered 403/);
+  assert.match(v.lastTest.error, /Work IQ MCP policy/);
+  assert.match(v.lastTest.error, /Copilot licence/);
 });
 
 test('settings refuses entra, unknown ids, and a connector that is off', async (t) => {
