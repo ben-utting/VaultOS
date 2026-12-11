@@ -87,7 +87,7 @@ test('GET /api/connectors lists the sixteen connectors not connected, and six pl
   const s = await ready(t);
   const r = await call(s.base, 'GET', '/api/connectors', { cookie: s.cookie });
   assert.equal(r.status, 200);
-  assert.deepEqual(r.body.connectors.map((c) => c.id), ['atlassian', 'vantage', 'azure', 'entra', 'transcripts', 'teamschats', 'outlookmail', 'outlookcalendar', 'azuredevops', 'logicmonitor', 'github', 'mslearn', 'context7']);
+  assert.deepEqual(r.body.connectors.map((c) => c.id), ['atlassian', 'vantage', 'azure', 'entra', 'transcripts', 'teamschats', 'outlookmail', 'outlookcalendar', 'itadmin', 'workiq', 'azuredevops', 'logicmonitor', 'github', 'mslearn', 'context7']);
   assert.equal(r.body.connectors.find((c) => c.id === 'atlassian').state, 'not-connected');
   assert.notEqual(r.body.connectors.find((c) => c.id === 'azure').state, 'connected');
   assert.equal(r.body.planned.length, 6);
@@ -317,6 +317,19 @@ test('vantage settings without a sign-in is refused', async (t) => {
   const r = await call(s.base, 'POST', '/api/connectors/vantage/settings', { cookie: s.cookie, body: { allowChanges: true } });
   assert.equal(r.status, 400);
   assert.equal(r.body.error, "Vantage isn't connected yet.");
+});
+
+test('the generic settings route: IT Admin while off is refused; one without the switch says so; it needs a session', async (t) => {
+  const s = await ready(t);
+  assert.equal((await call(s.base, 'POST', '/api/connectors/itadmin/settings', { body: { allowChanges: true } })).status, 401);
+  const off = await call(s.base, 'POST', '/api/connectors/itadmin/settings', { cookie: s.cookie, body: { allowChanges: true } });
+  assert.equal(off.status, 400);
+  assert.equal(off.body.error, "Microsoft IT Admin isn't connected yet.");
+  const none = await call(s.base, 'POST', '/api/connectors/github/settings', { cookie: s.cookie, body: { allowChanges: true } });
+  assert.equal(none.status, 400);
+  assert.equal(none.body.error, 'GitHub has no Allow changes setting.');
+  const v = (await call(s.base, 'GET', '/api/connectors', { cookie: s.cookie })).body.connectors;
+  for (const id of ['itadmin', 'workiq']) assert.equal(v.find((c) => c.id === id).allowChanges, false, id);
 });
 
 // ----- Teams chats end to end over HTTP: the real routes and relay, a fake Microsoft (scripts/fake-msapp.js) -----

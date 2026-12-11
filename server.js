@@ -1682,12 +1682,14 @@ app.get('/api/connectors/:id/callback', (req, res, next) => (sessionAuthed(req) 
   res.set('Cache-Control', 'no-store').type('html').send(cxPage(text,
     ok ? `<script>try{var c=new BroadcastChannel('vaultos-connectors');c.postMessage('done');c.close()}catch(e){}</script>` : ''));
 });
-app.post('/api/connectors/vantage/settings', settingsGuard, connectorRoute('save the Vantage settings', (req) =>
-  connectors.vantageSettings(req.body || {})));
 app.post('/api/connectors/azure/settings', settingsGuard, connectorRoute('save the Azure settings', (req) => {
   const { allowChanges, subscription } = req.body || {};
   return connectors.azureSettings({ allowChanges, subscription });
 }));
+// "Allow changes" for Vantage, Microsoft IT Admin and Work IQ. After the azure and azuredevops settings routes, which
+// carry more than the switch.
+app.post('/api/connectors/:id/settings', settingsGuard, connectorRoute('save the connector settings', (req) =>
+  connectors.settings(req.params.id, { allowChanges: (req.body || {}).allowChanges })));
 
 app.get('/api/agent', settingsGuard, async (req, res) => {
   try {

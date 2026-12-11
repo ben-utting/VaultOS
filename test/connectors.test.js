@@ -9,7 +9,7 @@ test('every connector has id, label, by, kind and signIn', () => {
     for (const k of ['label', 'by', 'kind']) assert.equal(typeof c[k], 'string', `${id}.${k}`);
     assert.ok(Array.isArray(c.signIn) && c.signIn.length > 0, `${id}.signIn`);
   }
-  assert.deepEqual(Object.keys(CONNECTORS), ['atlassian', 'vantage', 'azure', 'entra', 'transcripts', 'teamschats', 'outlookmail', 'outlookcalendar', 'azuredevops', 'logicmonitor', 'github', 'mslearn', 'context7']);
+  assert.deepEqual(Object.keys(CONNECTORS), ['atlassian', 'vantage', 'azure', 'entra', 'transcripts', 'teamschats', 'outlookmail', 'outlookcalendar', 'itadmin', 'workiq', 'azuredevops', 'logicmonitor', 'github', 'mslearn', 'context7']);
 });
 
 test('PLANNED has the six ids in order', () => {
@@ -138,4 +138,17 @@ test('Outlook mail and calendar are app sign-ins with one read scope each', () =
 test('no connector is Cursor-only', () => {
   assert.ok(Object.values(CONNECTORS).every((c) => c.kind !== 'cursor' && !c.cursorAlt && !c.agents));
   assert.throws(() => entryFor('cursor-outlook', { port: 8080, key: 'k' }), /Unknown connector: cursor-outlook/);
+});
+
+test('IT Admin and Work IQ are relayed app sign-ins on Microsoft\'s own servers, with their scopes', () => {
+  assert.deepEqual(CONNECTORS.itadmin, {
+    id: 'itadmin', label: 'Microsoft IT Admin', by: 'Entra · Intune, from an app you register', kind: 'relayed', signIn: ['msapp'],
+    base: 'https://mcp.svc.cloud.microsoft', mcpPath: '/admin',
+    scopes: ['https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access', 'https://mcp.svc.cloud.microsoft/admin/User.Read', 'offline_access'],
+    consent: 'MCP.Server.Access',
+  });
+  assert.deepEqual(CONNECTORS.workiq.scopes, ['fdcc1f02-fc51-4226-8753-f668596af7f7/WorkIQAgent.Ask', 'offline_access']);
+  assert.equal(CONNECTORS.workiq.base + CONNECTORS.workiq.mcpPath, 'https://workiq.svc.cloud.microsoft/mcp');
+  assert.equal(baseFor('itadmin', { CONNECTOR_UPSTREAM_ITADMIN: 'http://127.0.0.1:5557' }), 'http://127.0.0.1:5557');
+  assert.deepEqual(entryFor('workiq', { port: 8080, key: 'k' }), { kind: 'http', url: 'http://127.0.0.1:8080/mcp/workiq', headers: { 'X-VaultOS-Key': 'k' } });
 });
