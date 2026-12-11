@@ -922,3 +922,69 @@ test('no card is Cursor-only any more', () => {
   const html = C.paneHtml({ view, picked: 'teamschats' });
   assert.doesNotMatch(html, /cu-finish|cu-start|\(Cursor\)|Cursor only/);
 });
+
+// ---- Microsoft IT Admin and Work IQ (relayed on your own app sign-in) ----
+const IA = { id: 'itadmin', label: 'Microsoft IT Admin', by: 'Entra · Intune', state: 'not-connected', agents: [] };
+const WQ = { id: 'workiq', label: 'Work IQ', by: 'Mail · calendar · Teams · files', state: 'not-connected', agents: [] };
+
+test('the IT Admin card asks for the app IDs and says what the app registration needs', () => {
+  const html = C.paneHtml({ view: { connectors: [IA], planned: [] }, picked: 'itadmin' });
+  assert.match(html, /id="ia-tenant"/);
+  assert.match(html, /id="ia-client"/);
+  assert.match(html, /data-act="ia-start"/);
+  assert.ok(html.includes('<code>MCP.Server.Access</code>'));
+  assert.match(html, /Grant admin consent/);
+  assert.match(html, /Allow public client flows/);
+});
+
+test('the Work IQ card names the Copilot licence, the tenant setup and the billing', () => {
+  const html = C.paneHtml({ view: { connectors: [WQ], planned: [] }, picked: 'workiq' });
+  assert.match(html, /id="wq-tenant"/);
+  assert.match(html, /Microsoft 365 Copilot/);
+  assert.match(html, /Copilot Studio/);
+  assert.ok(html.includes('<code>WorkIQAgent.Ask</code>'));
+});
+
+test('connected, the switch shows Allow changes off as read only, and on as asking to confirm', () => {
+  let html = C.paneHtml({ view: { connectors: [{ ...IA, state: 'connected', account: 'a@example.com', allowChanges: false }], planned: [] }, picked: 'itadmin' });
+  assert.match(html, /<input type="checkbox" id="cx-ms-allow" class="su-switch" role="switch">/);
+  assert.match(html, /Read only: agents can look things up but not change them\./);
+  html = C.paneHtml({ view: { connectors: [{ ...IA, state: 'connected', account: 'a@example.com', allowChanges: true }], planned: [] }, picked: 'itadmin' });
+  assert.match(html, /id="cx-ms-allow" class="su-switch" role="switch" checked/);
+  assert.match(html, /confirm it in the agent/);
+  html = C.paneHtml({ view: { connectors: [{ id: 'teamschats', label: 'Teams chats', by: 'x', state: 'connected', agents: [] }], planned: [] }, picked: 'teamschats' });
+  assert.doesNotMatch(html, /cx-ms-allow/, 'the read-only Graph cards have no switch');
+});
+
+test('IDs are offered only within a group: Teams never fills IT Admin, Work IQ does', () => {
+  const chats = { id: 'teamschats', label: 'Teams chats', by: 'x', state: 'connected', tenantId: TR_T, clientId: TR_C, agents: [] };
+  let html = C.paneHtml({ view: { connectors: [chats, IA], planned: [] }, picked: 'itadmin' });
+  assert.match(html, /id="ia-tenant"[^>]*value=""/);
+  assert.match(html, /id="ia-client"[^>]*value=""/);
+  html = C.paneHtml({ view: { connectors: [{ ...WQ, state: 'connected', tenantId: TR_T, clientId: TR_C }, IA], planned: [] }, picked: 'itadmin' });
+  assert.match(html, /id="ia-tenant"[^>]*value="11111111-2222-3333-4444-555555555555"/);
+  html = C.paneHtml({ view: { connectors: [{ ...IA, state: 'connected', tenantId: TR_T, clientId: TR_C }, { id: 'outlookmail', label: 'Outlook mail', by: 'x', state: 'not-connected', agents: [] }], planned: [] }, picked: 'outlookmail' });
+  assert.match(html, /id="om-tenant"[^>]*value=""/);
+});
+
+test('turning the switch posts to the connector\'s settings route', async () => {
+  const calls = []; let html = ''; const handlers = {};
+  const el = { addEventListener: (n, f) => { handlers[n] = f; }, querySelector() { return null; }, contains() { return false; },
+    get innerHTML() { return html; }, set innerHTML(v) { html = v; } };
+  const m = C.mountConnectors(el, { api: async (method, url, body) => {
+    calls.push([method, url, body]);
+    return { connectors: [{ ...WQ, state: 'connected', allowChanges: false }], planned: [] };
+  }, openTerm() {}, openTab() {} });
+  await m.refresh();
+  handlers.click({ target: { closest: (s) => (s === '[data-id]' ? { dataset: { id: 'workiq' } } : null) } });
+  handlers.change({ target: { id: 'cx-ms-allow', checked: true } });
+  await tick(); await tick();
+  assert.ok(calls.some((c) => c[0] === 'POST' && c[1] === '/api/connectors/workiq/settings' && c[2] && c[2].allowChanges === true), JSON.stringify(calls));
+});
+
+test('IT Admin and Work IQ sit in the Microsoft 365 group and have their own marks', () => {
+  const html = C.paneHtml({ view: { connectors: [IA, WQ], planned: [] } });
+  assert.deepEqual([...html.matchAll(/<h3 class="ap-h">([^<]+)</g)].map((m) => m[1]).slice(0, 1), ['Microsoft 365']);
+  const marks = require('../public/agent-marks');
+  for (const id of ['itadmin', 'workiq']) assert.match(marks.connector(id), /stroke="currentColor"/, id);
+});

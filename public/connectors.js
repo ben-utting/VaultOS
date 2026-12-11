@@ -431,12 +431,15 @@
       + note;
   }
 
-  // Teams transcripts and Teams chats: the person's own app registration, signed in with a device code. One card,
-  // per-connector words; `pre` names its fields, actions and error region (tr-tenant, tc-start, st.err.tc, ...).
+  // Teams transcripts, Teams chats, Outlook, IT Admin and Work IQ: the person's own app registration, signed in with a
+  // device code. One card, per-connector words; `pre` names its fields, actions and error region (tr-tenant, tc-start,
+  // st.err.tc, ...). `group` says whose saved IDs a card may offer: the read-only Graph cards share one app registration,
+  // and Microsoft's MCP servers another (an admin-level app's IDs are never offered for a mailbox card, or back).
   const codes = (xs) => xs.map((x) => `<code>${x}</code>`).join(', ');
   const MSAPP = {
     transcripts: {
       pre: 'tr',
+      group: 'graph',
       intro: 'Teams meeting transcripts, through an app registration you own',
       need: [
         'Allow public client flows (device code sign-in needs this). No client secret.',
@@ -446,6 +449,7 @@
     },
     teamschats: {
       pre: 'tc',
+      group: 'graph',
       intro: 'Your Teams chats, read-only, through an app registration you own',
       // static copy, no server text: it may hold markup
       need: [
@@ -458,6 +462,7 @@
     },
     outlookmail: {
       pre: 'om',
+      group: 'graph',
       intro: 'Your Outlook mail, read-only, through an app registration you own',
       need: [
         'Registered in your own tenant (Entra admin center → App registrations). Single tenant is simplest; any account type works.',
@@ -469,6 +474,7 @@
     },
     outlookcalendar: {
       pre: 'oc',
+      group: 'graph',
       intro: 'Your Outlook calendar, read-only, through an app registration you own',
       need: [
         'Registered in your own tenant (Entra admin center → App registrations). Single tenant is simplest; any account type works.',
@@ -477,6 +483,31 @@
         "Calendars.Read doesn't need admin consent, but your organisation may block user consent. If Microsoft's page asks for admin approval, ask an admin to grant consent for Calendars.Read on your app.",
       ],
       can: "Agents can list your events and read one in full. They can't create, accept, decline or change anything.",
+    },
+    itadmin: {
+      pre: 'ia',
+      group: 'mcp',
+      intro: "Entra and Intune through Microsoft's own MCP server, with an app registration you own",
+      need: [
+        'Registered in your own tenant (Entra admin center → App registrations), single tenant.',
+        `Authentication: the Mobile and desktop applications platform with redirect URI ${codes(['http://localhost'])}, and Allow public client flows turned on. No client secret.`,
+        `Microsoft Graph delegated permissions: ${codes(['MCP.Server.Access', 'User.Read'])}, plus the read permissions for what agents should see, such as ${codes(['User.Read.All', 'Group.Read.All', 'Policy.Read.All', 'AuditLog.Read.All', 'DeviceManagementManagedDevices.Read.All'])}.`,
+        "Grant admin consent for your tenant. Consent at sign-in doesn't cover the read permissions.",
+      ],
+      can: 'Agents can read Entra and Intune. Your own Entra roles still limit what they see, and Microsoft allows 100 requests a minute.',
+    },
+    workiq: {
+      pre: 'wq',
+      group: 'mcp',
+      intro: 'Your Microsoft 365 mail, calendar, Teams and files through Work IQ, with an app registration you own',
+      need: [
+        'A Microsoft 365 Copilot licence for you.',
+        `A Global Admin has run Work IQ's one-time tenant setup (${codes(['az ad sp create --id fdcc1f02-fc51-4226-8753-f668596af7f7'])}) and turned on the Work IQ MCP policy (Microsoft 365 admin center → Agents → Tools).`,
+        'Registered in your own tenant (Entra admin center → App registrations), single tenant.',
+        `Authentication: the Mobile and desktop applications platform with redirect URI ${codes(['http://localhost'])}, and Allow public client flows turned on. No client secret.`,
+        `API permission: ${codes(['WorkIQAgent.Ask'])} from the Work IQ API (APIs my organization uses), granted with admin consent.`,
+      ],
+      can: "Agents can search and read your mail, calendar, chats and files, and ask Work IQ. Microsoft may bill Work IQ calls to your organisation's Copilot Studio plan.",
     },
   };
   const MSAPP_ACTS = {}; // 'tc-start' -> { id, step: 'start' }
@@ -500,14 +531,19 @@
         + codePanelHtml(st, now, { code: st[c.id], start: `${m.pre}-start`, cancel: `${m.pre}-cancel`, err: m.pre });
     }
     if (c.state === 'connected' || c.state === 'error') {
+      // Microsoft's MCP servers can change things: off, the relay shows agents only the reading tools
+      const allow = c.allowChanges === undefined ? ''
+        : '<div class="su-row cx-switchrow"><div class="su-row-t"><label for="cx-ms-allow" class="su-label">Allow changes</label>'
+          + `<span class="su-hint">${c.allowChanges ? 'Agents can make changes. Each change still asks you to confirm it in the agent.' : 'Read only: agents can look things up but not change them.'}</span></div>`
+          + `<input type="checkbox" id="cx-ms-allow" class="su-switch" role="switch"${c.allowChanges ? ' checked' : ''}></div>`;
       return `<ul class="ap-facts">${intro}<li>${esc(c.account ? `Signed in as ${c.account}` : 'Signed in')}</li>${can}${tested ? `<li>${esc(tested)}</li>` : ''}</ul>`
-        + err + agentRowsHtml(c)
+        + err + allow + agentRowsHtml(c)
         + `<div class="ap-btns">${btn('test', 'Test')}${btn('disconnect', 'Sign out', ' danger')}</div>${errP(st, 'actions')}${ownErr}`;
     }
     const again = c.state === 'needs-sign-in';
     const typed = (k) => st[m.pre + k];
     // one app registration can carry every permission: offer the IDs another app sign-in already uses
-    const other = !c.tenantId && ((st.view && st.view.connectors) || []).find((x) => Object.hasOwn(MSAPP, x.id) && x.id !== c.id && x.tenantId && x.clientId);
+    const other = !c.tenantId && ((st.view && st.view.connectors) || []).find((x) => Object.hasOwn(MSAPP, x.id) && x.id !== c.id && MSAPP[x.id].group === m.group && x.tenantId && x.clientId);
     const tenant = typed('Tenant') != null ? typed('Tenant') : (c.tenantId || (other ? other.tenantId : ''));
     const client = typed('Client') != null ? typed('Client') : (c.clientId || (other ? other.clientId : ''));
     return `<ul class="ap-facts">${intro}<li>Sign in with a code you type on Microsoft's page.</li>${can}</ul>`
@@ -524,11 +560,12 @@
       + `<div class="ap-btns">${btn(`${m.pre}-start`, again ? 'Sign in again' : 'Sign in', ' primary')}${again ? btn('disconnect', 'Sign out', ' danger') : ''}</div>${ownErr}${errP(st, 'actions')}`;
   }
 
-  const BODIES = { atlassian: atlassianBody, azure: azureBody, entra: entraBody, azuredevops: adoBody, logicmonitor: lmBody, vantage: vantageBody, github: keyedBody, mslearn: mslearnBody, context7: keyedBody, transcripts: msappBody, teamschats: msappBody, outlookmail: msappBody, outlookcalendar: msappBody };
+  const BODIES = { atlassian: atlassianBody, azure: azureBody, entra: entraBody, azuredevops: adoBody, logicmonitor: lmBody, vantage: vantageBody, github: keyedBody, mslearn: mslearnBody, context7: keyedBody, transcripts: msappBody, teamschats: msappBody, outlookmail: msappBody, outlookcalendar: msappBody,
+    itadmin: msappBody, workiq: msappBody };
 
   // The tiles in groups: what is connected first, then the rest by kind. A search narrows every group.
   const GROUPS = [
-    ['Microsoft 365', ['entra', 'transcripts', 'teamschats', 'outlookmail', 'outlookcalendar']],
+    ['Microsoft 365', ['itadmin', 'workiq', 'entra', 'transcripts', 'teamschats', 'outlookmail', 'outlookcalendar']],
     ['Developer and cloud', ['atlassian', 'vantage', 'azure', 'azuredevops', 'logicmonitor', 'github', 'mslearn', 'context7']],
   ];
   const isOn = (c) => c.state !== 'not-connected' && c.state !== 'not-installed';
@@ -919,6 +956,11 @@
       if (e.target.id === 'cx-allow') {
         const on = e.target.checked;
         run('actions', async () => { await call('POST', '/api/connectors/azure/settings', { allowChanges: on }); await refresh(); })
+          .then((ok) => { if (!ok) { render(true); } });
+      } else if (e.target.id === 'cx-ms-allow') {
+        const on = e.target.checked;
+        const id = st.picked;
+        run('actions', async () => { await call('POST', `/api/connectors/${encodeURIComponent(id)}/settings`, { allowChanges: on }); await refresh(); })
           .then((ok) => { if (!ok) { render(true); } });
       } else if (e.target.id === 'cx-vt-allow') {
         const on = e.target.checked;
