@@ -98,3 +98,37 @@ test('automationFilter maps ids', () => {
   assert.equal(T.automationFilter('github'), T.githubReadOnly);
   assert.equal(T.automationFilter('mslearn'), null);
 });
+
+// ---- Microsoft IT Admin and Work IQ (2026-12-11) ----
+test('itadminReadOnly lets agents read Entra and Intune only', () => {
+  const F = T.itadminReadOnly;
+  for (const n of ['microsoft_graph_get', 'microsoft_graph_list_properties', 'microsoft_graph_suggest_queries']) assert.equal(F.allow(n), true, n);
+  for (const n of ['microsoft_graph_post', 'microsoft_graph_put', 'microsoft_graph_patch', 'microsoft_graph_delete', 'request_access',
+    'microsoft_graph_new_thing', '', undefined]) assert.equal(F.allow(n), false, String(n));
+  assert.deepEqual(F.first, ['microsoft_graph_suggest_queries', 'microsoft_graph_get', 'microsoft_graph_list_properties']);
+  assert.match(F.refusal('microsoft_graph_post'), /Allow changes/);
+  assert.match(F.refusal('microsoft_graph_post'), /microsoft_graph_post/);
+});
+
+test('workiqReadOnly lets agents read Microsoft 365 only', () => {
+  const F = T.workiqReadOnly;
+  for (const n of ['fetch', 'fetch_blob', 'call_function', 'ask', 'retrieve', 'list_agents', 'get_schema', 'search_paths']) assert.equal(F.allow(n), true, n);
+  for (const n of ['create_entity', 'update_entity', 'delete_entity', 'do_action', 'send_mail', '', undefined]) assert.equal(F.allow(n), false, String(n));
+  assert.deepEqual(F.first, ['ask', 'retrieve', 'fetch', 'search_paths', 'get_schema', 'fetch_blob', 'call_function', 'list_agents']);
+  assert.match(F.refusal('do_action'), /Allow changes/);
+});
+
+test('automations and the read-only map use them', () => {
+  assert.equal(T.automationFilter('itadmin'), T.itadminReadOnly);
+  assert.equal(T.automationFilter('workiq'), T.workiqReadOnly);
+  assert.deepEqual(Object.keys(T.READ_ONLY), ['vantage', 'itadmin', 'workiq']);
+  assert.equal(T.READ_ONLY.vantage, T.vantageReadOnly);
+});
+
+test('an SSE tools/list from the IT Admin server is filtered to its 3 read tools', () => {
+  const all = ['microsoft_graph_suggest_queries', 'microsoft_graph_get', 'microsoft_graph_list_properties', 'microsoft_graph_post',
+    'microsoft_graph_put', 'microsoft_graph_patch', 'microsoft_graph_delete', 'request_access'];
+  const out = T.rewriteToolsList(`event: message\ndata: ${JSON.stringify(listMsg(all))}\n\n`, 'text/event-stream', T.itadminReadOnly);
+  const data = JSON.parse(out.split('\n').find((l) => l.startsWith('data: ')).slice(6));
+  assert.deepEqual(names(data), ['microsoft_graph_suggest_queries', 'microsoft_graph_get', 'microsoft_graph_list_properties']);
+});

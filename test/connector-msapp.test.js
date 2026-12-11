@@ -347,3 +347,19 @@ test('scopes are passed through to devicecode and refresh as given', async () =>
   await r.app.accessToken();
   assert.equal(r.calls[0].body.scope, scopes);
 });
+
+// ---- the Microsoft MCP servers' setup errors (2026-12-11) ----
+test('AADSTS500011: the service is not in the tenant yet (Work IQ setup not run)', () => {
+  const c = M.classify(400, { error: 'invalid_resource', error_description: 'AADSTS500011: The resource principal named fdcc1f02-fc51-4226-8753-f668596af7f7 was not found in the tenant named Contoso.\r\nTrace ID: t' });
+  assert.equal(c.kind, 'config');
+  assert.match(c.message, /Global Admin/);
+  assert.doesNotMatch(c.message, /Trace ID|Contoso/);
+});
+
+test('AADSTS650057: the app registration lacks the permission, named from consent', () => {
+  const c = M.classify(400, { error: 'invalid_client', error_description: 'AADSTS650057: Invalid resource. The client has requested access to a resource which is not listed in the requested permissions.\r\nTrace ID: t' }, { consent: 'MCP.Server.Access' });
+  assert.equal(c.kind, 'config');
+  assert.match(c.message, /MCP\.Server\.Access/);
+  assert.match(c.message, /admin consent/);
+  assert.doesNotMatch(c.message, /Trace ID/);
+});
