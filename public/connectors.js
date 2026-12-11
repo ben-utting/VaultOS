@@ -494,8 +494,7 @@
     const err = c.error ? `<p class="su-err cx-err" role="alert">${esc(c.error)}</p>` : '';
     // a failed sign-in's reason comes back on the row and from the status poll: show it once
     const ownErr = st.err && st.err[m.pre] && st.err[m.pre] !== c.error ? errP(st, m.pre) : '';
-    const can = (m.can ? `<li>${m.can}</li>` : '') // static copy
-      + (c.cursorAltLabel ? `<li>${esc(c.cursorAltOn ? `The Cursor CLI uses ${c.cursorAltLabel} instead.` : `The Cursor CLI gets it too, until you turn on ${c.cursorAltLabel}.`)}</li>` : '');
+    const can = m.can ? `<li>${m.can}</li>` : ''; // static copy
     if (c.state === 'connecting') {
       return `<ul class="ap-facts">${intro}<li>Sign in with the code below.</li></ul>`
         + codePanelHtml(st, now, { code: st[c.id], start: `${m.pre}-start`, cancel: `${m.pre}-cancel`, err: m.pre });
@@ -525,52 +524,11 @@
       + `<div class="ap-btns">${btn(`${m.pre}-start`, again ? 'Sign in again' : 'Sign in', ' primary')}${again ? btn('disconnect', 'Sign out', ' danger') : ''}</div>${ownErr}${errP(st, 'actions')}`;
   }
 
-  // Cursor's own Microsoft 365 servers: the entry goes to the Cursor CLI only, and the CLI signs in with Cursor's own
-  // Microsoft app. Its sign-in waits on localhost inside VaultOS, so the person pastes back the address their browser
-  // ended on. Not read-only: the card says what agents can change.
-  function cursorBody(c, st, now) {
-    const on = c.state !== 'not-connected';
-    const facts = [
-      `<li>${esc(`Cursor's own connector, for the Cursor CLI only${c.insteadOf ? `. While it's on, Cursor uses it instead of ${c.insteadOf}` : ''}.`)}</li>`,
-      "<li>Cursor signs in with its own Microsoft app, so you don't register one. Your organisation has to allow that app.</li>",
-      `<li class="cx-warn">${esc(`Not read-only: agents in Cursor can ${c.sends || 'change things'} as you.`)}</li>`,
-    ];
-    const asks = `<details class="cx-need"><summary>What Cursor asks Microsoft for</summary><ul class="ap-facts"><li>${codes((c.scopes || []).map(esc))}</li></ul></details>`;
-    const err = c.error ? `<p class="su-err cx-err" role="alert">${esc(c.error)}</p>` : '';
-    if (c.needsCursor) {
-      return `<ul class="ap-facts">${facts.join('')}<li>Install the Cursor CLI first, in Settings → Agent.</li></ul>${asks}`;
-    }
-    if (c.state === 'connecting' && c.login) {
-      const open = httpsUrl(c.login.url);
-      const port = esc(c.login.port || '');
-      return `<ul class="ap-facts">${facts[0]}</ul>`
-        + '<ol class="cx-steps">'
-        + `<li>${open ? `<a class="su-btn primary" href="${esc(open.href)}" target="_blank" rel="noopener noreferrer">Open Microsoft sign-in</a>` : 'Open the sign-in link from Cursor.'}</li>`
-        + `<li>Sign in. Your browser then lands on a page that doesn't load, at <code>localhost:${port}</code>. That's expected. VaultOS keeps this sign-in open for 15 minutes.</li>`
-        + '<li><label for="cu-paste">Copy that page\'s whole address and paste it here</label>'
-        + `<input id="cu-paste" class="su-input" type="text" autocomplete="off" spellcheck="false" placeholder="http://localhost:${port}/callback?code=…" value="${esc((st.cuPaste && st.cuPaste[c.id]) || '')}"></li>`
-        + '</ol>'
-        + `<div class="ap-btns">${btn('cu-finish', 'Finish sign-in', ' primary')}${btn('cu-cancel', 'Cancel')}</div>${errP(st, 'cu')}${err}`;
-    }
-    if (c.state === 'connected' || c.state === 'error') {
-      const tested = testedLine(c, now, c.label);
-      return `<ul class="ap-facts">${facts.join('')}<li>Signed in through Cursor</li><li>VaultOS shares this sign-in with every folder you start Cursor in from a VaultOS terminal.</li>${tested ? `<li>${esc(tested)}</li>` : ''}</ul>${asks}`
-        + err + agentRowsHtml(c)
-        + `<div class="ap-btns">${btn('test', 'Test')}${btn('cu-start', 'Sign in again')}${btn('disconnect', 'Turn off', ' danger')}</div>${errP(st, 'actions')}${errP(st, 'cu')}`
-        + `<p class="cx-muted">${esc("Turning it off takes it out of Cursor's config and removes its sign-in from every folder, so turning it on again means signing in again.")}</p>`;
-    }
-    return `<ul class="ap-facts">${facts.join('')}${on ? '<li>Added to Cursor, not signed in yet.</li>' : ''}</ul>${asks}${err}`
-      + (on ? agentRowsHtml(c) : '')
-      + `<div class="ap-btns">${btn('cu-start', on ? 'Sign in' : 'Turn on and sign in', ' primary')}${on ? btn('disconnect', 'Turn off', ' danger') : ''}</div>${errP(st, 'cu')}${errP(st, 'actions')}`;
-  }
-
-  const BODIES = { atlassian: atlassianBody, azure: azureBody, entra: entraBody, azuredevops: adoBody, logicmonitor: lmBody, vantage: vantageBody, github: keyedBody, mslearn: mslearnBody, context7: keyedBody, transcripts: msappBody, teamschats: msappBody, outlookmail: msappBody, outlookcalendar: msappBody,
-    'cursor-teams': cursorBody, 'cursor-outlook': cursorBody, 'cursor-outlook-calendar': cursorBody };
+  const BODIES = { atlassian: atlassianBody, azure: azureBody, entra: entraBody, azuredevops: adoBody, logicmonitor: lmBody, vantage: vantageBody, github: keyedBody, mslearn: mslearnBody, context7: keyedBody, transcripts: msappBody, teamschats: msappBody, outlookmail: msappBody, outlookcalendar: msappBody };
 
   // The tiles in groups: what is connected first, then the rest by kind. A search narrows every group.
   const GROUPS = [
     ['Microsoft 365', ['entra', 'transcripts', 'teamschats', 'outlookmail', 'outlookcalendar']],
-    ['Cursor only', ['cursor-teams', 'cursor-outlook', 'cursor-outlook-calendar']],
     ['Developer and cloud', ['atlassian', 'vantage', 'azure', 'azuredevops', 'logicmonitor', 'github', 'mslearn', 'context7']],
   ];
   const isOn = (c) => c.state !== 'not-connected' && c.state !== 'not-installed';
@@ -589,7 +547,7 @@
   const tileOrder = (st) => tileGroups(st).flatMap(([, cs]) => cs.map((c) => c.id));
 
   function paneHtml(st, now = Date.now()) {
-    st = { err: {}, email: '', token: '', ghToken: '', c7Key: '', vtKey: '', lmPortal: '', lmToken: '', lmId: '', lmKey: '', adoOrg: null, options: {}, azure: null, transcripts: null, teamschats: null, outlookmail: null, outlookcalendar: null, cuPaste: {}, ...st };
+    st = { err: {}, email: '', token: '', ghToken: '', c7Key: '', vtKey: '', lmPortal: '', lmToken: '', lmId: '', lmKey: '', adoOrg: null, options: {}, azure: null, transcripts: null, teamschats: null, outlookmail: null, outlookcalendar: null, ...st };
     const list = (st.view && st.view.connectors) || [];
     const planned = (st.view && st.view.planned) || [];
     const picked = list.find((c) => c.id === st.picked) || list[0];
@@ -620,16 +578,14 @@
   const STEP = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
   const SIGN_IN = ['atlassian', 'vantage']; // connectors with a browser sign-in
   const ATLASSIAN_POLL_MS = 2000, AZURE_POLL_MS = 3000, GIVE_UP_MS = 10 * 60 * 1000;
-  const CURSOR_GIVE_UP_MS = 16 * 60 * 1000; // VaultOS stops a Cursor sign-in after 15 minutes
 
   function mountConnectors(el, ui) {
-    const st = { view: null, picked: null, err: {}, email: '', token: '', ghToken: '', c7Key: '', vtKey: '', waitingFor: undefined, lmPortal: '', lmToken: '', lmId: '', lmKey: '', adoOrg: null, waiting: false, azure: null, transcripts: null, teamschats: null, outlookmail: null, outlookcalendar: null, cuPaste: {}, options: {}, canTerm: true, installing: null };
+    const st = { view: null, picked: null, err: {}, email: '', token: '', ghToken: '', c7Key: '', vtKey: '', waitingFor: undefined, lmPortal: '', lmToken: '', lmId: '', lmKey: '', adoOrg: null, waiting: false, azure: null, transcripts: null, teamschats: null, outlookmail: null, outlookcalendar: null, options: {}, canTerm: true, installing: null };
     let lastKey = '';
     let seq = 0;
     let busy = false;
     let atlTimer = null, azTimer = null, instTimer = null;
     const msTimers = {}; // app sign-in connector id -> its status poll
-    const cuTimers = {}; // Cursor's own connector id -> its status poll while the Cursor CLI waits
     let atlUntil = 0;
     const active = () => (ui.active ? ui.active() : true);
 
@@ -676,11 +632,6 @@
       if (az) {
         if (az.state === 'connecting' && !azTimer) startAzPoll();
         if (az.state !== 'connecting') { st.azure = null; stopAzPoll(); }
-      }
-      // A Cursor sign-in waits on the Cursor CLI, which can give up or stop: watch it, so the card says why at once.
-      for (const row of list.filter((c) => BODIES[c.id] === cursorBody)) {
-        if (row.state === 'connecting' && !cuTimers[row.id]) startCuPoll(row.id);
-        if (row.state !== 'connecting') stopCuPoll(row.id);
       }
       for (const [mid, ma] of Object.entries(MSAPP)) {
         const row = list.find((c) => c.id === mid);
@@ -766,18 +717,6 @@
       }, AZURE_POLL_MS);
     }
     function stopMsPoll(id) { if (msTimers[id]) { clearInterval(msTimers[id]); msTimers[id] = null; } }
-    function startCuPoll(id) {
-      stopCuPoll(id);
-      const until = Date.now() + CURSOR_GIVE_UP_MS;
-      cuTimers[id] = setInterval(async () => {
-        if (!active() || Date.now() > until) { stopCuPoll(id); return; }
-        try {
-          const s = (await ui.api('GET', `/api/connectors/${encodeURIComponent(id)}/status`)) || {};
-          if (s.status !== 'waiting') { stopCuPoll(id); await refresh(); }
-        } catch (e) { /* the next tick tries again */ }
-      }, AZURE_POLL_MS);
-    }
-    function stopCuPoll(id) { if (cuTimers[id]) { clearInterval(cuTimers[id]); cuTimers[id] = null; } }
     // After Install the terminal runs on its own: look for the tools every 3 s.
     function startInstPoll() {
       stopInstPoll();
@@ -785,7 +724,7 @@
       instTimer = setInterval(() => { if (!active() || Date.now() > until) stopInstPoll(); else pollRefresh(); }, AZURE_POLL_MS);
     }
     function stopInstPoll() { if (instTimer) { clearInterval(instTimer); instTimer = null; } }
-    function stop() { stopAtlPoll(); stopAzPoll(); for (const id of Object.keys(MSAPP)) stopMsPoll(id); for (const id of Object.keys(cuTimers)) stopCuPoll(id); stopInstPoll(); }
+    function stop() { stopAtlPoll(); stopAzPoll(); for (const id of Object.keys(MSAPP)) stopMsPoll(id); stopInstPoll(); }
 
     // The approve tab says it is done over a same-origin channel (it has no opener); polling is the fallback.
     if (typeof BroadcastChannel !== 'undefined') {
@@ -931,15 +870,6 @@
       if (act === 'azure-cancel') {
         return run('azure', async () => { await call('POST', '/api/connectors/azure/cancel'); st.azure = null; stopAzPoll(); await refresh(); });
       }
-      if (act === 'cu-start') return run('cu', async () => { st.cuPaste[id] = ''; await call('POST', `/api/connectors/${encodeURIComponent(id)}/start`); await refresh(); });
-      if (act === 'cu-finish') {
-        return run('cu', async () => {
-          await call('POST', `/api/connectors/${encodeURIComponent(id)}/finish`, { url: ((st.cuPaste || {})[id] || '').trim() });
-          st.cuPaste[id] = '';
-          await refresh();
-        });
-      }
-      if (act === 'cu-cancel') return run('cu', async () => { await call('POST', `/api/connectors/${encodeURIComponent(id)}/cancel`); st.cuPaste[id] = ''; await refresh(); });
       const ms = Object.hasOwn(MSAPP_ACTS, act) ? MSAPP_ACTS[act] : null;
       if (ms && ms.step === 'start') {
         const pre = MSAPP[ms.id].pre;
@@ -981,7 +911,6 @@
       else if (e.target.id === 'cx-token') st.token = e.target.value;
       else if (e.target.id === 'cx-ado-org') st.adoOrg = e.target.value;
       else if (msappField(e.target.id)) st[msappField(e.target.id)] = e.target.value;
-      else if (e.target.id === 'cu-paste') st.cuPaste[st.picked] = e.target.value;
       else if (e.target.id === 'cx-search') { st.q = e.target.value; render(); }
       else if (Object.hasOwn(LM_INPUTS, e.target.id)) st[LM_INPUTS[e.target.id]] = e.target.value;
       else { const k = keyedInput(e.target.id); if (k) st[k.field] = e.target.value; }

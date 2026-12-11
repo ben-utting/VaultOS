@@ -850,16 +850,16 @@ test('teamschats: Cancel posts to its own cancel route', async () => {
   assert.ok(calls.some((c) => c[0] === 'POST' && c[1] === '/api/connectors/teamschats/cancel'));
 });
 
-// ---- Outlook cards (the app sign-in card) and Cursor's own connectors ----
+// ---- Outlook cards (the app sign-in card) ----
 test('outlook mail and calendar use the app sign-in card with their own one read permission', () => {
   for (const [id, pre, scope] of [['outlookmail', 'om', 'Mail.Read'], ['outlookcalendar', 'oc', 'Calendars.Read']]) {
-    const view = { connectors: [{ id, label: id, by: 'x', state: 'not-connected', agents: [], cursorAltLabel: 'Outlook (Cursor)', cursorAltOn: false }], planned: [] };
+    const view = { connectors: [{ id, label: id, by: 'x', state: 'not-connected', agents: [] }], planned: [] };
     const html = C.paneHtml({ view, picked: id });
     assert.match(html, new RegExp(`id="${pre}-tenant"`));
     assert.match(html, new RegExp(`data-act="${pre}-start"`));
     assert.ok(html.includes(`<code>${scope}</code>`), scope);
     assert.doesNotMatch(html, /ReadWrite|Mail\.Send/);
-    assert.match(html, /The Cursor CLI gets it too, until you turn on Outlook \(Cursor\)\./);
+    assert.doesNotMatch(html, /Cursor/);
   }
 });
 
@@ -873,130 +873,27 @@ test('a second app sign-in offers the IDs the first one uses; its own saved IDs 
   assert.match(html, /id="om-tenant"[^>]*value="22222222-2222-3333-4444-555555555555"/);
 });
 
-test('the Teams chats card says when Cursor uses its own instead', () => {
-  const view = { connectors: [{ id: 'teamschats', label: 'Teams chats', by: 'x', state: 'connected', account: 'a@example.com', agents: [], cursorAltLabel: 'Teams (Cursor)', cursorAltOn: true }], planned: [] };
-  assert.match(C.paneHtml({ view, picked: 'teamschats' }), /The Cursor CLI uses Teams \(Cursor\) instead\./);
-});
-
-const CU = { id: 'cursor-teams', label: 'Teams (Cursor)', by: "Cursor's own", state: 'not-connected', agents: [], insteadOf: 'Teams chats', sends: 'post in your chats and channels', scopes: ['Chat.Read', 'ChatMessage.Send'] };
-const cuView = (c) => ({ connectors: [{ ...CU, ...c }], planned: [] });
-
-test("Cursor's own, off: says it's Cursor only, not read-only, what it asks for, and offers Turn on", () => {
-  const html = C.paneHtml({ view: cuView({}), picked: 'cursor-teams' });
-  assert.match(html, /for the Cursor CLI only\. While it&#39;s on, Cursor uses it instead of Teams chats\./);
-  assert.match(html, /class="cx-warn">Not read-only: agents in Cursor can post in your chats and channels as you\./);
-  assert.match(html, /<code>ChatMessage\.Send<\/code>/);
-  assert.match(html, /data-act="cu-start"[^>]*>Turn on and sign in</);
-  assert.doesNotMatch(html, /data-act="disconnect"/);
-});
-
-test("Cursor's own, signing in: the Microsoft link, the localhost hint, the paste box and Finish", () => {
-  const html = C.paneHtml({ view: cuView({ state: 'connecting', login: { url: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize?x=1', port: '8787' } }), picked: 'cursor-teams', cuPaste: { 'cursor-teams': 'http://localhost:8787/callback?code=a' } });
-  assert.match(html, /href="https:\/\/login\.microsoftonline\.com\/common\/oauth2\/v2\.0\/authorize\?x=1"[^>]*>Open Microsoft sign-in</);
-  assert.match(html, /<code>localhost:8787<\/code>/);
-  assert.match(html, /id="cu-paste"[^>]*value="http:\/\/localhost:8787\/callback\?code=a"/);
-  assert.match(html, /data-act="cu-finish"[^>]*>Finish sign-in</);
-  assert.match(html, /data-act="cu-cancel"/);
-  const bad = C.paneHtml({ view: cuView({ state: 'connecting', login: { url: 'javascript:alert(1)', port: '8787' } }), picked: 'cursor-teams' });
-  assert.doesNotMatch(bad, /javascript:/);
-});
-
-test("Cursor's own, on but not signed in, and signed in", () => {
-  let html = C.paneHtml({ view: cuView({ state: 'not-signed-in' }), picked: 'cursor-teams' });
-  assert.match(html, /Added to Cursor, not signed in yet\./);
-  assert.match(html, /data-act="cu-start"[^>]*>Sign in</);
-  assert.match(html, /data-act="disconnect"[^>]*>Turn off</);
-  assert.match(html, /Not signed in/);
-  html = C.paneHtml({ view: cuView({ state: 'connected', lastTest: { at: new Date(0).toISOString(), ok: true, tools: null }, agents: [{ id: 'cursor', label: 'Cursor CLI', chip: 'Added' }] }), picked: 'cursor-teams' }, 30000);
-  assert.match(html, /Signed in through Cursor/);
-  assert.match(html, /Tested just now: Teams \(Cursor\) answered</);
-  assert.doesNotMatch(html, /null tools/);
-  assert.match(html, /VaultOS shares this sign-in with every folder you start Cursor in from a VaultOS terminal\./);
-  assert.match(html, /removes its sign-in from every folder, so turning it on again means signing in again\./);
-  assert.doesNotMatch(html, /Cursor keeps its own sign-in/);
-  html = C.paneHtml({ view: cuView({ needsCursor: true }), picked: 'cursor-teams' });
-  assert.match(html, /Install the Cursor CLI first/);
-  assert.doesNotMatch(html, /data-act="cu-start"/);
-});
-
-test("Cursor's own: Turn on, paste and Finish post to its own routes", async () => {
-  const calls = []; let html = ''; const handlers = {};
-  let row = { state: 'not-connected' };
-  const el = { addEventListener: (n, f) => { handlers[n] = f; }, querySelector() { return null; }, contains() { return false; },
-    get innerHTML() { return html; }, set innerHTML(v) { html = v; } };
-  const m = C.mountConnectors(el, { api: async (method, url, body) => {
-    calls.push([method, url, body]);
-    if (url.endsWith('/start')) { row = { state: 'connecting', login: { url: 'https://login.microsoftonline.com/x', port: '8787' } }; return { url: 'https://login.microsoftonline.com/x' }; }
-    if (url.endsWith('/finish')) { row = { state: 'connected' }; return { ok: true }; }
-    return cuView(row);
-  }, openTerm() {}, openTab() {} });
-  await m.refresh();
-  const act = (a) => handlers.click({ target: { closest: (s) => (s === '[data-act]' ? { dataset: { act: a } } : null) } });
-  act('cu-start');
-  await tick(); await tick(); await tick();
-  assert.ok(calls.some((c) => c[0] === 'POST' && c[1] === '/api/connectors/cursor-teams/start'));
-  assert.match(html, /id="cu-paste"/);
-  handlers.input({ target: { id: 'cu-paste', value: '  http://localhost:8787/callback?code=a&state=b ' } });
-  act('cu-finish');
-  await tick(); await tick(); await tick();
-  assert.deepEqual(calls.find((c) => c[1].endsWith('/finish')), ['POST', '/api/connectors/cursor-teams/finish', { url: 'http://localhost:8787/callback?code=a&state=b' }]);
-  assert.match(html, /Signed in through Cursor/);
-});
-
-test("Cursor's own: while it waits the card watches the sign-in, and shows why when the Cursor CLI stops", async (t) => {
-  t.mock.timers.enable({ apis: ['setInterval', 'Date'] });
-  const calls = []; let html = ''; const handlers = {};
-  let row = { state: 'connecting', login: { url: 'https://login.microsoftonline.com/x', port: '8787' } };
-  let status = { status: 'waiting' };
-  const el = { addEventListener: (n, f) => { handlers[n] = f; }, querySelector() { return null; }, contains() { return false; },
-    get innerHTML() { return html; }, set innerHTML(v) { html = v; } };
-  const m = C.mountConnectors(el, { api: async (method, url) => {
-    calls.push([method, url]);
-    if (url.endsWith('/cursor-teams/status')) return status;
-    return cuView(row);
-  }, openTerm() {}, openTab() {} });
-  await m.refresh();
-  handlers.input({ target: { id: 'cu-paste', value: 'http://localhost:8787/callback?code=half' } });
-  t.mock.timers.tick(3000);
-  for (let i = 0; i < 10; i++) await tick();
-  assert.ok(calls.some((c) => c[1] === '/api/connectors/cursor-teams/status'));
-  assert.match(html, /id="cu-paste"/, 'still waiting: the paste box stays');
-  status = { status: 'failed', error: 'The Cursor CLI stopped waiting for Microsoft after 5 minutes. Select Sign in to start again.' };
-  row = { state: 'not-signed-in', error: status.error };
-  t.mock.timers.tick(3000);
-  for (let i = 0; i < 10; i++) await tick();
-  assert.doesNotMatch(html, /id="cu-paste"/);
-  assert.match(html, /stopped waiting for Microsoft after 5 minutes/);
-  assert.match(html, /data-act="cu-start"[^>]*>Sign in</);
-  const polls = calls.filter((c) => c[1].endsWith('/status')).length;
-  t.mock.timers.tick(9000);
-  for (let i = 0; i < 10; i++) await tick();
-  assert.equal(calls.filter((c) => c[1].endsWith('/status')).length, polls, 'the poll stops once it ended');
-  m.stop && m.stop();
-});
-
 // ---- grouping and search (Settings revamp) ----
 const GROUPED = { connectors: [
   { id: 'atlassian', label: 'Atlassian', by: 'Jira · Confluence', state: 'connected', agents: [] },
   { id: 'github', label: 'GitHub', by: 'Repos', state: 'not-connected', agents: [] },
   { id: 'teamschats', label: 'Teams chats', by: 'Your chats', state: 'not-connected', agents: [] },
-  { id: 'cursor-teams', label: 'Teams (Cursor)', by: "Cursor's own", state: 'not-connected', agents: [] },
   { id: 'azure', label: 'Azure', by: 'Subscriptions', state: 'not-installed', agents: [] },
   { id: 'newthing', label: 'New thing', by: 'Something new', state: 'not-connected', agents: [] },
 ], planned: [{ id: 'notion', label: 'Notion', by: 'Pages', mono: 'N' }] };
 
-test('tiles come in groups: Connected first, then Microsoft 365, Cursor only, Developer and cloud, Other', () => {
+test('tiles come in groups: Connected first, then Microsoft 365, Developer and cloud, Other', () => {
   const html = C.paneHtml({ view: GROUPED });
   const heads = [...html.matchAll(/<h3 class="ap-h">([^<]+)</g)].map((m) => m[1]);
-  assert.deepEqual(heads, ['Connected', 'Microsoft 365', 'Cursor only', 'Developer and cloud', 'Other', 'Planned ']);
-  assert.deepEqual(C.tileOrder({ view: GROUPED }), ['atlassian', 'teamschats', 'cursor-teams', 'github', 'azure', 'newthing']);
+  assert.deepEqual(heads, ['Connected', 'Microsoft 365', 'Developer and cloud', 'Other', 'Planned ']);
+  assert.deepEqual(C.tileOrder({ view: GROUPED }), ['atlassian', 'teamschats', 'github', 'azure', 'newthing']);
   assert.doesNotMatch(html, /cx-title|Connect a service once/, 'the section header says it now');
   assert.match(html, /class="cx-layout"[\s\S]*class="cx-list"[\s\S]*class="cx-side"/);
 });
 
 test('search narrows every group by name or description and hides Planned; no match says so', () => {
   let html = C.paneHtml({ view: GROUPED, q: 'teams' });
-  assert.deepEqual([...html.matchAll(/data-id="([^"]+)" role="radio"/g)].map((m) => m[1]), ['teamschats', 'cursor-teams']);
+  assert.deepEqual([...html.matchAll(/data-id="([^"]+)" role="radio"/g)].map((m) => m[1]), ['teamschats']);
   assert.doesNotMatch(html, /Planned/);
   assert.match(html, /id="cx-search"[^>]*value="teams"/);
   html = C.paneHtml({ view: GROUPED, q: 'jira' });
@@ -1018,4 +915,10 @@ test('arrow keys move through the tiles in the order shown', async () => {
   key('End');
   assert.match(html, /data-id="newthing" role="radio" aria-checked="true"/);
   m.stop && m.stop();
+});
+
+test('no card is Cursor-only any more', () => {
+  const view = { connectors: [{ id: 'teamschats', label: 'Teams chats', by: 'x', state: 'connected', account: 'a@example.com', agents: [] }], planned: [] };
+  const html = C.paneHtml({ view, picked: 'teamschats' });
+  assert.doesNotMatch(html, /cu-finish|cu-start|\(Cursor\)|Cursor only/);
 });
