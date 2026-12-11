@@ -2,12 +2,15 @@
 // End-to-end scenarios for Connectors, run against the connectors preview container (127.0.0.1:7695) with
 // the fake Atlassian/GitHub (scripts/fake-mcp-oauth.js) inside it. Never the live board (:7684).
 //
-//   node scripts/connectors-e2e.js C1 C2 C3 C4 C5 C6 C7 C8 C9
+//   node scripts/connectors-e2e.js C1 C2 C3 C4 C5 C6 C7 C8 C9 C10 C11
 //
 // C7 is GitHub against the fake. C8 is Microsoft Learn against the REAL https://learn.microsoft.com/api/mcp, so
 // it needs outbound internet and the preview must run without CONNECTOR_UPSTREAM_MSLEARN.
 // C9 is Teams transcripts against scripts/fake-msapp.js (a fake Microsoft login + Graph on :5557, control on :5558, started
 // inside the container); the preview needs CONNECTOR_UPSTREAM_TRANSCRIPTS_LOGIN and _GRAPH set to http://127.0.0.1:5557.
+// C10 (Microsoft IT Admin) and C11 (Work IQ) are relayed connectors on an app sign-in, against the same fake-msapp, which
+// also serves their MCP endpoints (/admin, /mcp); the preview needs CONNECTOR_UPSTREAM_ITADMIN, _ITADMIN_LOGIN, _WORKIQ
+// and _WORKIQ_LOGIN set to http://127.0.0.1:5557. Each runs after C1 on its own.
 // Scenarios build on each other (C1 signs in, C6 signs out; C7 and C8 stand alone after C1), so run them in order. C1 installs Claude Code and
 // the Cursor CLI into the preview's home when they are missing (about 1.5 minutes, a few hundred MB: check
 // `df -h /` first). Neither agent is signed in to its own model provider, which `mcp list` does not need.
@@ -36,8 +39,8 @@ const INSTALL = {
 
 const args = process.argv.slice(2);
 if (args.some((a) => /^https?:\/\//.test(a) || /7684/.test(a))) { console.error(`this harness only runs against the preview, ${BASE}`); process.exit(2); }
-const NAMES = args.filter((a) => /^C[1-9]$/.test(a));
-if (!NAMES.length || NAMES.length !== args.length) { console.error('usage: node scripts/connectors-e2e.js C1 [C2 … C9]'); process.exit(2); }
+const NAMES = args.filter((a) => /^C(?:[1-9]|1[01])$/.test(a));
+if (!NAMES.length || NAMES.length !== args.length) { console.error('usage: node scripts/connectors-e2e.js C1 [C2 … C11]'); process.exit(2); }
 
 let failures = 0;
 function check(name, ok, detail) {
@@ -123,6 +126,55 @@ fetch('http://127.0.0.1:8080/mcp/' + id, {
 }).catch((e) => console.log(JSON.stringify({ error: String(e.message) })));`;
 const mcp = (method, params, id = 'atlassian', key = relayKey()) => inNode(MCP_SRC, { key, id, method, params: params || {} });
 const toolText = (res) => { try { return JSON.parse(res.msg.result.content[0].text); } catch { return null; } };
+
+// ----- Microsoft's own MCP servers (C10, C11): sign in on the fake, read-only through both agents, Allow changes, sign out -----
+const MSCTRL_SH = async (p) => { const r = sh(`curl -s ${MSCTRL}${p}`); try { return JSON.parse(r.out); } catch { return { error: r.out }; } };
+async function msMcpScenario({ id, label, scope, reads, all, write }) {
+  const row = async () => (await view()).connectors.find((c) => c.id === id);
+  const startMs = async () => {
+    sh("for p in $(ps -eo pid,args | grep '[f]ake-msapp' | awk '{print $1}'); do kill $p; done; sleep 1");
+    spawnSync('docker', ['exec', '-d', '-u', '1000', CONTAINER, 'node', '/app/scripts/fake-msapp.js', '--port', '5557', '--control', '5558']);
+    for (let i = 0; i < 20; i++) { if ((await MSCTRL_SH('/state')).graph === 0) return true; await sleep(500); }
+    return false;
+  };
+  const names = (r) => (r.msg && r.msg.result && r.msg.result.tools ? r.msg.result.tools.map((x) => x.name) : r);
+  try {
+    check(`fake Microsoft answers inside the container (${id})`, await startMs());
+    await api('POST', `/api/connectors/${id}/disconnect`);
+    const start = await api('POST', `/api/connectors/${id}/start`, { tenantId: T_TENANT, clientId: T_CLIENT });
+    check(`${label}: start shows a code`, start.status === 200 && start.body && start.body.code === 'FAKE1234', { status: start.status, body: start.body });
+    const ms0 = await MSCTRL_SH('/state');
+    check(`${label}: the device-code request asked for exactly its scopes`, ms0.scopes.join(' ') === scope, ms0.scopes);
+    await MSCTRL_SH('/approve');
+    let st = null;
+    for (let i = 0; i < 30; i++) { st = (await api('GET', `/api/connectors/${id}/status`)).body; if (st && st.status !== 'waiting') break; await sleep(1000); }
+    check(`${label}: signed in`, st && st.status === 'done', st);
+    const r = await row();
+    check(`${label}: connected as alex@example.com, ${reads.length} tools, Allow changes off`, r && r.state === 'connected' && r.account === 'alex@example.com' && r.lastTest && r.lastTest.tools === reads.length && r.allowChanges === false, r && { state: r.state, account: r.account, lastTest: r.lastTest, allowChanges: r.allowChanges });
+    const raw = sh(`cat ${HOME}/.claude.json; cat ${HOME}/.cursor/mcp.json`).out;
+    check(`${label}: no token in either agent file`, !/\.fake\b|\brt-[0-9a-f]{24}\b/.test(raw));
+    const cl = sh('claude mcp list', { cwd: '/tmp', timeout: 120000 });
+    check(`${label}: claude mcp list shows ${id} connected`, new RegExp(`${id}[^\n]*Connected`).test(cl.out), cl.out.slice(-300));
+    const ag = sh(`agent mcp list-tools ${id}`, { cwd: '/tmp', timeout: 120000 });
+    check(`${label}: the Cursor CLI lists only the ${reads.length} reading tools`, reads.every((n) => ag.out.includes(n)) && !ag.out.includes(write), ag.out.slice(-400));
+    check(`${label}: tools/list through the relay is the reading tools`, JSON.stringify(names(await mcp('tools/list', {}, id))) === JSON.stringify(reads));
+    const before = (await MSCTRL_SH('/state')).mcpCalls.length;
+    const w = await mcp('tools/call', { name: write, arguments: {} }, id);
+    check(`${label}: ${write} is refused by VaultOS and never reaches Microsoft`, w.msg && w.msg.result && w.msg.result.isError === true && (await MSCTRL_SH('/state')).mcpCalls.length === before, w);
+    const on = await api('POST', `/api/connectors/${id}/settings`, { allowChanges: true });
+    check(`${label}: Allow changes saves`, on.status === 200 && (await row()).allowChanges === true, on);
+    check(`${label}: with Allow changes all ${all} tools are listed`, names(await mcp('tools/list', {}, id)).length === all);
+    const w2 = await mcp('tools/call', { name: write, arguments: {} }, id);
+    check(`${label}: ${write} now reaches Microsoft`, w2.msg && w2.msg.result && !w2.msg.result.isError && (await MSCTRL_SH('/state')).mcpCalls.some((c) => c.name === write), w2);
+    await api('POST', `/api/connectors/${id}/settings`, { allowChanges: false });
+    const d = await api('POST', `/api/connectors/${id}/disconnect`);
+    check(`${label}: sign out answers 200 and the entry leaves both agents`, d.status === 200 && !sh(`cat ${HOME}/.cursor/mcp.json`).out.includes(`"${id}"`), d.status);
+    const nope = await mcp('tools/list', {}, id);
+    check(`${label}: the relay then offers only the sign-in placeholder`, JSON.stringify(names(nope)) === '["vaultos_sign_in"]', nope);
+  } finally {
+    sh("for p in $(ps -eo pid,args | grep '[f]ake-msapp' | awk '{print $1}'); do kill $p; done");
+  }
+}
 
 // ----- the scenarios -----
 const SCENARIOS = {
@@ -381,6 +433,19 @@ const SCENARIOS = {
     } finally {
       sh("for p in $(ps -eo pid,args | grep '[f]ake-msapp' | awk '{print $1}'); do kill $p; done; rm -f /tmp/fake-msapp-state.json");
     }
+  },
+  async C10() {
+    await msMcpScenario({
+      id: 'itadmin', label: 'IT Admin',
+      scope: 'https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access https://mcp.svc.cloud.microsoft/admin/User.Read offline_access',
+      reads: ['microsoft_graph_suggest_queries', 'microsoft_graph_get', 'microsoft_graph_list_properties'], all: 8, write: 'microsoft_graph_post',
+    });
+  },
+  async C11() {
+    await msMcpScenario({
+      id: 'workiq', label: 'Work IQ', scope: 'fdcc1f02-fc51-4226-8753-f668596af7f7/WorkIQAgent.Ask offline_access',
+      reads: ['ask', 'retrieve', 'fetch', 'search_paths', 'get_schema', 'fetch_blob', 'call_function', 'list_agents'], all: 12, write: 'do_action',
+    });
   },
 };
 

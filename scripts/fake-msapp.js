@@ -11,8 +11,11 @@
 //          /v1.0/me/onlineMeetings/{m}/transcripts/{t} and .../content?$format=text/vtt. One meeting, one transcript.
 //          /v1.0/me/chats, /v1.0/me/chats/{c}, .../members and .../messages: one group chat with three messages; any other
 //          chat id answers 403, as for a chat the person isn't in. Anything but GET is refused.
+// MCP:     POST /admin (Microsoft IT Admin, 8 tools) and POST /mcp (Work IQ, 12 tools): streamable HTTP that takes only an
+//          access token it issued (401 with WWW-Authenticate otherwise), answers tools/list as SSE, and records tools/call.
+//          Access tokens are JWT-shaped with upn alex@example.com, so the card can show the account.
 // Control: GET /approve (the pending device code is entered), /refuse-refresh (the next refresh answers invalid_grant),
-//          /forget-access (every issued access token stops working until a refresh), /state (counters), /reset.
+//          /forget-access (every issued access token stops working until a refresh), /state (counters, mcpCalls), /reset.
 // Only made-up IDs and alex@example.com.
 const http = require('node:http');
 const crypto = require('node:crypto');
@@ -28,6 +31,10 @@ const LINES = [
   ['Alex Example', 'Good. Please send the notes round afterwards.'],
 ];
 const CHAT_ID = '19:fakechat0001@thread.v2';
+const ITADMIN_TOOLS = ['microsoft_graph_suggest_queries', 'microsoft_graph_get', 'microsoft_graph_list_properties', 'microsoft_graph_post',
+  'microsoft_graph_put', 'microsoft_graph_patch', 'microsoft_graph_delete', 'request_access'];
+const WORKIQ_TOOLS = ['fetch', 'fetch_blob', 'call_function', 'ask', 'retrieve', 'list_agents', 'get_schema', 'search_paths',
+  'create_entity', 'update_entity', 'delete_entity', 'do_action'];
 const CHAT_TOPIC = 'Release plan';
 const chatMessages = (now) => [
   ['Sam Sample', '<p>Is the build green?</p>', 30],
@@ -46,7 +53,7 @@ const vtt = () => {
 function startFake({ port = 0, control = 0, host = '127.0.0.1', statePath = '' } = {}) {
   const state = {
     scopes: [], devicecodes: 0, deviceTokens: 0, refreshes: 0, refused: 0, graph: 0, unauthorised: 0,
-    approved: false, refuseNext: false, device: null, access: new Set(), refresh: new Set(), tenants: new Set(),
+    approved: false, refuseNext: false, device: null, access: new Set(), refresh: new Set(), tenants: new Set(), mcpCalls: [],
   };
   // With statePath, the live refresh tokens survive this process dying (a container restart), like a real service.
   if (statePath) { try { for (const t of JSON.parse(fs.readFileSync(statePath, 'utf8'))) state.refresh.add(t); } catch { /* none yet */ } }
@@ -58,7 +65,8 @@ function startFake({ port = 0, control = 0, host = '127.0.0.1', statePath = '' }
   };
   const readBody = (req) => new Promise((ok) => { const c = []; req.on('data', (d) => c.push(d)); req.on('end', () => ok(Buffer.concat(c).toString())); });
   const issue = (withRefresh = true) => {
-    const access = rand('at'); state.access.add(access);
+    const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    const access = `${b64({ typ: 'JWT', alg: 'none' })}.${b64({ upn: ME.userPrincipalName, jti: rand('at') })}.fake`; state.access.add(access);
     const out = { token_type: 'Bearer', scope: state.scopes.join(' '), expires_in: 3600, access_token: access };
     if (withRefresh) { const rt = rand('rt'); state.refresh.add(rt); persist(); out.refresh_token = rt; }
     return out;
@@ -129,10 +137,42 @@ function startFake({ port = 0, control = 0, host = '127.0.0.1', statePath = '' }
     return send(res, 404, { error: { code: 'NotFound', message: 'Not found.' } });
   }
 
+  // Microsoft's MCP servers, just enough for VaultOS's relay and the agents' MCP clients.
+  async function mcp(req, res, u) {
+    const h = req.headers.authorization || '';
+    if (!h.startsWith('Bearer ') || !state.access.has(h.slice(7))) {
+      state.unauthorised++;
+      res.writeHead(401, { 'content-type': 'application/json', 'www-authenticate': `Bearer resource_metadata="http://127.0.0.1/.well-known/oauth-protected-resource${u.pathname}"` });
+      return res.end(JSON.stringify({ error: { code: 'InvalidAuthenticationToken', message: 'Access token is empty.' } }));
+    }
+    if (req.method !== 'POST') return send(res, 405, { error: 'method' });
+    let msg;
+    try { msg = JSON.parse(await readBody(req)); } catch { return send(res, 400, { error: 'parse' }); }
+    if (Array.isArray(msg) || msg.id === undefined) { res.writeHead(202); return res.end(); }
+    const reply = (result) => send(res, 200, { jsonrpc: '2.0', id: msg.id, result });
+    if (msg.method === 'initialize') {
+      res.setHeader('mcp-session-id', rand('sess'));
+      return reply({ protocolVersion: (msg.params && msg.params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'fake-microsoft', version: '1' } });
+    }
+    if (msg.method === 'tools/list') {
+      const names = u.pathname === '/admin' ? ITADMIN_TOOLS : WORKIQ_TOOLS;
+      const tools = names.map((name) => ({ name, description: `fake ${name}`, inputSchema: { type: 'object', properties: {} } }));
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      return res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools } })}\n\n`);
+    }
+    if (msg.method === 'tools/call') {
+      const name = msg.params && msg.params.name;
+      state.mcpCalls.push({ server: u.pathname.slice(1), name });
+      return reply({ content: [{ type: 'text', text: `fake ${name} ran` }] });
+    }
+    return reply({});
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const u = new URL(req.url, 'http://x');
       if (u.pathname.startsWith('/v1.0/')) return graph(req, res, u);
+      if (u.pathname === '/admin' || u.pathname === '/mcp') return await mcp(req, res, u);
       return await login(req, res, u);
     } catch (e) { if (!res.headersSent) send(res, 500, { error: String(e.message) }); else res.end(); }
   });
@@ -141,12 +181,12 @@ function startFake({ port = 0, control = 0, host = '127.0.0.1', statePath = '' }
     if (p === '/approve') state.approved = true;
     else if (p === '/refuse-refresh') state.refuseNext = true;
     else if (p === '/forget-access') state.access.clear();
-    else if (p === '/reset') { state.devicecodes = state.deviceTokens = state.refreshes = state.refused = state.graph = state.unauthorised = 0; state.refuseNext = state.approved = false; state.device = null; }
+    else if (p === '/reset') { state.devicecodes = state.deviceTokens = state.refreshes = state.refused = state.graph = state.unauthorised = 0; state.refuseNext = state.approved = false; state.device = null; state.mcpCalls = []; }
     else if (p !== '/state') return send(res, 404, { error: 'not_found' });
     send(res, 200, {
       devicecodes: state.devicecodes, deviceTokens: state.deviceTokens, refreshes: state.refreshes, refused: state.refused,
       graph: state.graph, unauthorised: state.unauthorised, pending: !!state.device, approved: state.approved,
-      refuseNext: state.refuseNext, scopes: state.scopes,
+      refuseNext: state.refuseNext, scopes: state.scopes, mcpCalls: state.mcpCalls,
     });
   });
   const listen = (s, p) => new Promise((ok, fail) => { s.once('error', fail); s.listen(p, host, () => ok(s.address().port)); });
@@ -156,7 +196,7 @@ function startFake({ port = 0, control = 0, host = '127.0.0.1', statePath = '' }
   }));
 }
 
-module.exports = { startFake, MEETING_ID, TRANSCRIPT_ID, SUBJECT, ME, CHAT_ID, CHAT_TOPIC };
+module.exports = { startFake, MEETING_ID, TRANSCRIPT_ID, SUBJECT, ME, CHAT_ID, CHAT_TOPIC, ITADMIN_TOOLS, WORKIQ_TOOLS };
 
 if (require.main === module) {
   const arg = (n, d) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : d; };

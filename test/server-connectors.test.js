@@ -333,6 +333,50 @@ test('the generic settings route: IT Admin while off is refused; one without the
 });
 
 // ----- Teams chats end to end over HTTP: the real routes and relay, a fake Microsoft (scripts/fake-msapp.js) -----
+test('Microsoft IT Admin over HTTP: device-code sign-in, read-only relay to the fake server, Allow changes, sign out', async (t) => {
+  const { startFake: startMs } = require('../scripts/fake-msapp');
+  const ms = await startMs();
+  t.after(() => ms.stop());
+  const up = `http://127.0.0.1:${ms.port}`;
+  const s = await ready(t, { env: { CONNECTOR_UPSTREAM_ITADMIN: up, CONNECTOR_UPSTREAM_ITADMIN_LOGIN: up } });
+  const ids = { tenantId: '11111111-2222-3333-4444-555555555555', clientId: '66666666-7777-8888-9999-000000000000' };
+  const st = await call(s.base, 'POST', '/api/connectors/itadmin/start', { cookie: s.cookie, body: ids });
+  assert.equal(st.status, 200);
+  assert.deepEqual(ms.state.scopes, ['https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access', 'https://mcp.svc.cloud.microsoft/admin/User.Read', 'offline_access']);
+  ms.state.approved = true;
+  let status;
+  for (let i = 0; i < 100; i++) {
+    status = (await call(s.base, 'GET', '/api/connectors/itadmin/status', { cookie: s.cookie })).body.status;
+    if (status !== 'waiting') break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(status, 'done');
+  const row = async () => (await call(s.base, 'GET', '/api/connectors', { cookie: s.cookie })).body.connectors.find((c) => c.id === 'itadmin');
+  const r1 = await row();
+  assert.equal(r1.state, 'connected');
+  assert.equal(r1.account, 'alex@example.com');
+  assert.equal(r1.lastTest.tools, 3);
+  assert.equal(r1.allowChanges, false);
+
+  const mcp = async (body) => {
+    const r = await call(s.base, 'POST', '/mcp/itadmin', { body: { jsonrpc: '2.0', id: 1, ...body }, headers: { 'x-vaultos-key': storeKey(s), accept: 'application/json, text/event-stream' } });
+    const line = r.text.split('\n').find((l) => l.startsWith('data: '));
+    return JSON.parse(line ? line.slice(6) : r.text);
+  };
+  assert.deepEqual((await mcp({ method: 'tools/list' })).result.tools.map((x) => x.name), ['microsoft_graph_suggest_queries', 'microsoft_graph_get', 'microsoft_graph_list_properties']);
+  const refused = await mcp({ method: 'tools/call', params: { name: 'microsoft_graph_delete', arguments: {} } });
+  assert.equal(refused.result.isError, true);
+  assert.equal(ms.state.mcpCalls.length, 0);
+  assert.equal((await mcp({ method: 'tools/call', params: { name: 'microsoft_graph_get', arguments: {} } })).result.content[0].text, 'fake microsoft_graph_get ran');
+
+  assert.equal((await call(s.base, 'POST', '/api/connectors/itadmin/settings', { cookie: s.cookie, body: { allowChanges: true } })).status, 200);
+  assert.equal((await mcp({ method: 'tools/list' })).result.tools.length, 8);
+  assert.equal((await row()).allowChanges, true);
+
+  assert.equal((await call(s.base, 'POST', '/api/connectors/itadmin/disconnect', { cookie: s.cookie })).status, 200);
+  assert.equal((await mcp({ method: 'tools/list' })).result.tools[0].name, 'vaultos_sign_in');
+});
+
 test('Teams chats: sign in with a device code, then an agent lists chats and reads one thread through /mcp/teamschats', async (t) => {
   const { startFake: startMs, CHAT_ID } = require('../scripts/fake-msapp');
   const ms = await startMs();

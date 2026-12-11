@@ -1,4 +1,4 @@
-# Teams and Outlook connectors
+# Microsoft connectors
 
 VaultOS has three read-only Microsoft 365 connectors. Each lets your coding agents read something of yours, and none of them can change anything.
 
@@ -10,7 +10,9 @@ VaultOS has three read-only Microsoft 365 connectors. Each lets your coding agen
 
 They work with any Microsoft 365 work or school account. You register a small app in your own tenant, sign in as yourself, and VaultOS keeps the sign-in. VaultOS ships no app of its own and never creates one for you.
 
-Every agent installed in VaultOS gets them: Claude Code, the Cursor CLI, Codex CLI, Copilot CLI, OpenCode, Kilo CLI and Antigravity CLI (Pi has no MCP support). So do VaultOS's other connectors. For the Cursor CLI you can use Cursor's own Teams and Outlook connectors instead; see [Cursor's own connectors](#cursors-own-connectors).
+Every agent installed in VaultOS gets them: Claude Code, the Cursor CLI, Codex CLI, Copilot CLI, OpenCode, Kilo CLI and Antigravity CLI (Pi has no MCP support). So do VaultOS's other connectors.
+
+VaultOS also connects to Microsoft's own MCP servers, [Microsoft IT Admin](#microsoft-it-admin) and [Work IQ](#work-iq), the same way: through an app you register, read-only until you allow changes.
 
 ## What agents can and cannot see
 
@@ -62,31 +64,33 @@ Agents reach Microsoft through VaultOS on this machine and never see a token. An
 
 **Sign out** on a card deletes that connector's refresh token and removes its agent entries. It keeps the two IDs so you can sign in again in one step. To cut access completely, delete the app registration in Entra.
 
-## Cursor's own connectors
+## Microsoft IT Admin
 
-Cursor runs its own Teams, Outlook and Outlook calendar servers on `api.cursor.com`. VaultOS can add them to the Cursor CLI only, as **Teams (Cursor)**, **Outlook (Cursor)** and **Outlook calendar (Cursor)**. While one is on, the Cursor CLI gets it instead of VaultOS's read-only connector; every other agent keeps VaultOS's. Turn it off and Cursor goes back to VaultOS's.
+Microsoft's MCP server for IT admins (`https://mcp.svc.cloud.microsoft/admin`) answers questions about Entra (users, groups, apps, Conditional Access, sign-ins) and Intune (devices, compliance) over Microsoft Graph. It costs nothing extra; you need licences only for the data you read (Entra ID P1/P2 for sign-in logs, for example). VaultOS relays it on loopback like its other connectors, so agents never see a token.
 
-They differ from VaultOS's in three ways:
+Register an app for it, separate from the one for your mailbox:
 
-- **No app registration.** Cursor signs you in with its own Microsoft app, and every request also carries your Cursor login. Your organisation has to allow Cursor's app.
-- **Not read-only.** Cursor asks Microsoft for permission to send chat and channel messages, send, move and delete mail, and change calendar events. Agents in Cursor can do those things as you. Each card lists exactly what Cursor asks for.
-- **Your data goes through Cursor.** Cursor's servers call Microsoft for you.
+1. **Entra admin center → App registrations → New registration.** Accounts in this organizational directory only. Under **Redirect URI** pick **Public client/native (mobile & desktop)** and enter `http://localhost`.
+2. **Authentication:** set **Allow public client flows** to **Yes**. No client secret.
+3. **API permissions → Add a permission → Microsoft Graph → Delegated:** `MCP.Server.Access` and `User.Read`, plus the read permissions for what you want agents to see, such as `User.Read.All`, `Group.Read.All`, `Policy.Read.All`, `AuditLog.Read.All` and `DeviceManagementManagedDevices.Read.All`.
+4. **Grant admin consent** for your tenant. Consent at sign-in doesn't cover those read permissions, and `MCP.Server.Access` always needs an admin.
+5. In VaultOS, open **Microsoft IT Admin**, paste the **Directory (tenant) ID** and **Application (client) ID**, select **Sign in** and enter the code on Microsoft's page.
 
-To sign in, pick the card and select **Turn on and sign in**. The Cursor CLI's sign-in waits for Microsoft on `localhost` inside VaultOS's container, which your browser can't reach, so:
+What an agent can do is the smaller of two things: the permissions your app has, and your own Entra roles (with PIM, only the roles you have activated). Microsoft allows 100 requests a minute per person.
 
-1. Select **Open Microsoft sign-in** and sign in.
-2. Your browser lands on a page that doesn't load, at `localhost:8787`. That's expected.
-3. Copy that page's whole address, paste it into the card and select **Finish sign-in**.
+**Allow changes** is off at first: agents see only `microsoft_graph_get`, `microsoft_graph_list_properties` and `microsoft_graph_suggest_queries`. Turned on, they also get `microsoft_graph_post`, `_put`, `_patch` and `_delete` and `request_access`, provided your app has write permissions. Microsoft still asks you to confirm every change inside the agent, and refuses the change when the agent can't ask. Automations always get the read-only list.
 
-VaultOS checks that the address belongs to the sign-in it started, hands it to the waiting Cursor CLI, and doesn't keep it. Cursor holds that sign-in, not VaultOS.
+## Work IQ
 
-### Every folder
+Work IQ (`https://workiq.svc.cloud.microsoft/mcp`, in public preview) lets agents search and read your mail, calendar, Teams chats and files, and ask Microsoft 365 Copilot. It needs more than the other connectors:
 
-The Cursor CLI keeps a sign-in for each project: the git repository it starts in, or else the folder itself. Your vault isn't a git repository, so every card's folder counts as a project of its own. When you type `agent` (or `cursor-agent`) in a VaultOS terminal, and when **Start agent** does, VaultOS first copies your sign-in into the Cursor project of the folder it starts in. One sign-in then works in every folder.
+- **A Microsoft 365 Copilot licence** for you.
+- **A one-time tenant setup by a Global Admin:** `az ad sp create --id fdcc1f02-fc51-4226-8753-f668596af7f7` (or Microsoft's Graph Explorer equivalent), a usage-based billing plan in Copilot Studio, and the Work IQ MCP policy turned on in the Microsoft 365 admin center (**Agents → Tools → Work IQ MCP → Policy**; it can take up to 24 hours).
+- **An app registration** set up like steps 1 and 2 above, with the delegated permission `WorkIQAgent.Ask` from the Work IQ API (**APIs my organization uses**), granted with admin consent. The IT Admin app can carry it too; the card offers the IDs the IT Admin card already uses.
 
-It doesn't reach automations (they never get Cursor's own connectors), Cursor started outside a VaultOS terminal, or `agent --workspace` pointing at another folder.
+Microsoft may bill Work IQ calls to your organisation's Copilot Studio plan.
 
-**Test** copies the sign-in into a folder of its own and asks the Cursor CLI for the tools there, so it checks what an agent in a card's folder gets. **Turn off** takes the entry out of Cursor's config and removes the sign-in from every folder, so turning it on again means signing in again.
+**Allow changes** is off at first: agents see `ask`, `retrieve`, `fetch`, `search_paths`, `get_schema`, `fetch_blob`, `call_function` and `list_agents`. Turned on, they also get `create_entity`, `update_entity`, `delete_entity` and `do_action` (send mail, for example). Your tenant's Work IQ policy blocks those by default as well.
 
 ## When it doesn't work
 
@@ -95,7 +99,9 @@ It doesn't reach automations (they never get Cursor's own connectors), Cursor st
 - **"Ask an admin to grant consent for …"**, or Microsoft's page asks for admin approval: see [Consent](#consent).
 - **"The … sign-in has run out"**: your organisation ended the sign-in (a password change, an inactive token or a policy). Select **Sign in again**.
 - **"… wasn't found, or you aren't in it"**: the agent asked for a chat, message or event that isn't yours, or an id that didn't come from the list tools.
-- **"… didn't accept the shared sign-in"** (Cursor's own connectors): you're signed in, but the installed Cursor CLI saves sign-ins differently from what VaultOS expects, so VaultOS can't share yours with other folders. Until VaultOS catches up, sign in from the folder you need with `agent mcp login <name>` (for example `agent mcp login cursor-outlook`), and report it as a VaultOS issue.
+- **"Microsoft doesn't know this service in your tenant yet"**: for Work IQ, the Global Admin setup above hasn't been run.
+- **"This app registration doesn't have … yet"**: add that permission under **API permissions** and grant admin consent.
+- **A Work IQ call answers 403**: the Work IQ MCP policy is off, or your Copilot licence isn't active yet.
 - **An agent doesn't show the connector**: VaultOS never overwrites an entry an agent already has under the same name, and leaves a config file alone if it can't read it (for example a `.jsonc` file with comments). The connector's card says which agent and why.
 
 Teams transcripts is a separate connector with its own sign-in and permissions. It can use the same app registration too.
