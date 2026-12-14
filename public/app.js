@@ -1335,7 +1335,7 @@ function setMode(mode) {
   if (window.Learn) { if (mode === 'learn') Learn.show(); else Learn.hide(); }   // show() empties #count
   if (window.Calendar) { if (mode === 'calendar') Calendar.show(); else Calendar.hide(); }   // show() fills #count
   if (mode === 'kb') {
-    $('count').textContent = `${STATE.kb.articles.length} article${STATE.kb.articles.length === 1 ? '' : 's'}`;
+    $('count').textContent = ReferenceCore.count(STATE.kb.articles);
     if (!STATE.kb.loaded) loadKB();
   } else if (mode === 'files') {
     $('count').textContent = '';
@@ -1406,7 +1406,7 @@ async function loadKB(q) {
   renderKB();
   if (!STATE.kb.article) renderKBWelcome();
   // A load still in flight when you switch away mustn't overwrite the next mode's count.
-  if (STATE.mode === 'kb') $('count').textContent = `${data.articles.length} article${data.articles.length === 1 ? '' : 's'}`;
+  if (STATE.mode === 'kb') $('count').textContent = ReferenceCore.count(data.articles);
 }
 
 // ---------- KB welcome dashboard ----------
@@ -1476,7 +1476,7 @@ function renderKBWelcome() {
   // While searching, the server's order is the ranking: show it as Best matches
   // instead of re-sorting by date, and drop the reading picks.
   const searching = !!STATE.kb.query;
-  const picks = searching ? [] : recommendedArticles(arts).slice(0, 3);
+  const picks = searching ? [] : recommendedArticles(arts.filter((a) => !ReferenceCore.isReference(a))).slice(0, 3);
   const withDiagrams = arts.flatMap((a) => (a.diagrams || []).map((d) => ({ ...d, article: a })));
   const diagramPick = withDiagrams.length ? withDiagrams[Math.floor(Math.random() * withDiagrams.length)] : null;
 
@@ -1542,10 +1542,10 @@ function renderKBWelcome() {
         <span class="kb-eyebrow">Knowledge Base</span>
         ${STATE.kb.query ? `<h2>Results for “${esc(STATE.kb.query)}”</h2>` : ''}
         <div class="kb-stats">
-          ${stat(arts.length, arts.length === 1 ? 'article' : 'articles')}
+          ${stat(arts.length, ReferenceCore.count(arts).replace(/^\d+ /, ''))}
           ${stat(collections.length, collections.length === 1 ? 'collection' : 'collections')}
           ${stat(withDiagrams.length, withDiagrams.length === 1 ? 'diagram' : 'diagrams')}
-          ${stat(unread, 'unread')}
+          ${arts.some((a) => !ReferenceCore.isReference(a)) ? stat(unread, 'unread') : ''}
         </div>
         <div class="kb-dash-searchbar">
           <span class="kb-dash-search-icon">${ICONS.search}</span>
@@ -1607,6 +1607,12 @@ function renderKBWelcome() {
   }
 }
 
+// A reference page's chips (app, box, tier, verified), as a card and the page itself show them.
+function refChipsHtml(a) {
+  const chips = ReferenceCore.chips(a);
+  return chips.length ? `<div class="kb-chips">${chips.map((c) => `<span class="chip-stack ref-${esc(c.kind)}${c.warn ? ' ref-warn' : ''}">${esc(c.label)}</span>`).join('')}</div>` : '';
+}
+
 function renderKB() {
   const k = STATE.kb;
   // The list's scroller is thrown away and rebuilt below, so its offset has to
@@ -1624,12 +1630,12 @@ function renderKB() {
       </div>
       <h3>${esc(a.title)}</h3>
       ${a.excerpt ? `<p>${esc(a.excerpt)}</p>` : ''}
-      ${a.stack.length ? `<div class="kb-chips">${a.stack.slice(0, 5).map((s) => `<span class="chip-stack">${esc(s)}</span>`).join('')}</div>` : ''}
+      ${ReferenceCore.isReference(a) ? refChipsHtml(a) : a.stack.length ? `<div class="kb-chips">${a.stack.slice(0, 5).map((s) => `<span class="chip-stack">${esc(s)}</span>`).join('')}</div>` : ''}
     </button>`).join('')
-    : `<div class="empty">No articles${k.query ? ' match your search' : ' here yet'}.</div>`;
+    : `<div class="empty">No ${ReferenceCore.noun(k.articles)}s${k.query ? ' match your search' : ' here yet'}.</div>`;
   $('kb-list').innerHTML = `
     <div class="kb-list-head">
-      <span class="kb-list-count">${list.length} article${list.length === 1 ? '' : 's'}</span>
+      <span class="kb-list-count">${ReferenceCore.count(list)}</span>
       <button id="kb-list-close" class="kb-list-close" type="button" title="Close" aria-label="Close collections panel">${ICONS.close}</button>
     </div>
     <div class="kb-list-items">${items}</div>`;
@@ -1732,7 +1738,8 @@ async function openArticle(p, { keepScroll = false } = {}) {
   STATE.kb.article = a.path;
   setKbSidebar(false); // picking an article retracts the hover panel
 
-  const chips = a.stack.length ? `<div class="kb-chips">${a.stack.map((s) => `<span class="chip-stack">${esc(s)}</span>`).join('')}</div>` : '';
+  const isRef = ReferenceCore.isReference(a);
+  const chips = isRef ? refChipsHtml(a) : a.stack.length ? `<div class="kb-chips">${a.stack.map((s) => `<span class="chip-stack">${esc(s)}</span>`).join('')}</div>` : '';
   const metaBits = [
     a.tickets ? `<span class="tag">${esc(a.tickets)}</span>` : '',
     a.updated ? `<span class="tag">updated ${esc(a.updated)}</span>` : '',
@@ -1755,12 +1762,13 @@ async function openArticle(p, { keepScroll = false } = {}) {
         <div class="kb-crumb">
           <button id="kb-back" class="ghost kb-back" type="button" title="Back to the Knowledge Base">${ICONS.arrowLeft} <span class="kb-back-long">Knowledge Base</span><span class="kb-back-short">KB</span></button>
           <span class="kb-crumb-coll">${esc(a.collectionName)}</span> ${jobLink}
-          <button id="kb-export-pdf" class="ghost kb-export-pdf" type="button" title="Export this article as a PDF">${ICONS.download} Export PDF</button>
+          ${isRef ? `<button id="kb-edit-ref" class="ghost kb-edit-ref" type="button" title="Open this page in Files to edit it">Edit</button>` : ''}
+          <button id="kb-export-pdf" class="ghost kb-export-pdf" type="button" title="Export this ${isRef ? 'page' : 'article'} as a PDF">${ICONS.download} Export PDF</button>
         </div>
         <h1>${esc(a.title)}</h1>
         ${chips}
         ${metaBits ? `<div class="d-meta">${metaBits}</div>` : ''}
-        <p class="kb-readline" id="kb-readline" data-minutes="${a.minutes}">${a.minutes} min read · ${readLabel(a)}</p>
+        ${isRef ? '' : `<p class="kb-readline" id="kb-readline" data-minutes="${a.minutes}">${a.minutes} min read · ${readLabel(a)}</p>`}
         ${safeHtml(a.html)}
         <div class="kb-read-end" aria-hidden="true"></div>
         ${related}
@@ -1775,6 +1783,9 @@ async function openArticle(p, { keepScroll = false } = {}) {
   document.title = `${a.title} · VaultOS`;
   $('kb-export-pdf').addEventListener('click', (e) => exportArticlePdf(a.path, e.currentTarget));
   $('kb-back').addEventListener('click', goToKBHome);
+  // A reference page is edited where every file is: Files, in its text editor. The KB reads from disk, so the saved
+  // change shows the next time the page is opened.
+  if (isRef) $('kb-edit-ref').addEventListener('click', async () => { await fxOpen(a.path, { pin: true }); const b = document.getElementById('fx-text-edit'); if (b) b.click(); });
 
   // Wikilinks between articles.
   for (const el of $('kb-reader').querySelectorAll('a[href^="#kb/"]')) {
@@ -1800,6 +1811,7 @@ async function openArticle(p, { keepScroll = false } = {}) {
 
   renderKB();
   if (keepScroll && KBREAD && KBREAD.path === a.path) watchReadEnd(KBREAD);
+  else if (isRef) stopReadTracker();   // a living page has no read to count
   else startReadTracker(a);
   if (restore) { restore(); diagrams.then(restore, restore); }
   else $('kb-reader').scrollTop = 0;

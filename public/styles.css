@@ -1221,6 +1221,8 @@ html[data-font="dyslexic"] .kb-article { font-family: var(--read-font); letter-s
   font-size: var(--t-xs); padding: 2px 8px; border-radius: var(--radius-full);
   background: var(--stack-bg); color: var(--stack-fg); border: 1px solid var(--stack-border);
 }
+/* A reference page's verified chip when it has gone stale (over 90 days) or was never verified. */
+.chip-stack.ref-warn { background: var(--pri-high-bg); color: var(--pri-high-fg); border-color: var(--pri-high-border); }
 
 /* ---------- KB reader ---------- */
 /* .kb-layout dropped its grid (the article list is a hover panel now, not a
@@ -1256,6 +1258,8 @@ html[data-font="dyslexic"] .kb-article { font-family: var(--read-font); letter-s
 .kb-joblink:hover { text-decoration: underline; }
 .kb-export-pdf { margin-left: auto; text-transform: none; letter-spacing: 0; font-size: var(--t-xs); display: inline-flex; align-items: center; gap: 6px; }
 .kb-export-pdf .icon { width: 1em; height: 1em; }
+.kb-edit-ref { margin-left: auto; text-transform: none; letter-spacing: 0; font-size: var(--t-xs); }
+.kb-edit-ref + .kb-export-pdf { margin-left: 8px; }
 
 /* ---------- KB welcome dashboard ---------- */
 /* Collection hues — one per collection by position, used as --c on a card.

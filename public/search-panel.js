@@ -14,7 +14,7 @@
 // ========================================================================
 
 const SearchPanel = (() => {
-  const TYPES = [['all', 'All'], ['task', 'Tasks'], ['article', 'Articles'], ['note', 'Notes'], ['file', 'Files']];
+  const TYPES = [['all', 'All'], ['task', 'Tasks'], ['article', 'Articles'], ['reference', 'Reference'], ['note', 'Notes'], ['file', 'Files']];
   const STATUSES = ['backlog', 'scheduled', 'in-progress', 'blocked', 'needs-decision', 'review', 'done'];
   const RECENT_MAX = 8;
   const svg = (d) => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
@@ -25,6 +25,7 @@ const SearchPanel = (() => {
     filter: svg('<path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/>'),
     task: svg('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m9 12 2 2 4-4"/>'),
     article: svg('<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'),
+    reference: svg('<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/><path d="m15 10 2 2 3-3"/>'),
     note: svg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8"/><path d="M16 17H8"/>'),
     file: svg('<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>'),
     more: svg('<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>'),
@@ -253,6 +254,7 @@ const SearchPanel = (() => {
   function recentGroups(items) {
     const byPath = new Map();
     const titles = new Map((STATE.tasks || []).map((t) => [t.path, t]));
+    const kbRefs = new Map((STATE.kb.articles || []).filter((x) => x.kind === 'reference').map((x) => [x.path, x.title]));
     for (const it of items) {
       if (!it || typeof it.path !== 'string') continue;
       const name = it.name || it.path.split('/').pop();
@@ -262,6 +264,7 @@ const SearchPanel = (() => {
         const t = titles.get(it.path);
         byPath.set(it.path, { ...pl, path: it.path, kind: 'task', title: t ? t.title : dir, status: t && t.status, mtime: it.mtime });
       } else if (name === 'article.md') byPath.set(it.path, { ...pl, path: it.path, kind: 'article', title: dir, mtime: it.mtime });
+      else if (kbRefs.has(it.path)) byPath.set(it.path, { ...pl, path: it.path, kind: 'reference', title: kbRefs.get(it.path), mtime: it.mtime });   // the file name alone cannot say; the loaded KB can
       else if (/\.md$/i.test(name)) byPath.set(it.path, { ...pl, path: it.path, kind: 'note', title: name.replace(/\.md$/i, ''), mtime: it.mtime });
       else byPath.set(it.path, fileRow({ ...it, name }));
     }
@@ -356,7 +359,7 @@ const SearchPanel = (() => {
     close({ restoreFocus: false });
     // The phone's full-screen terminal would sit over where the pick lands (the tab bar does the same).
     if (phone() && $('termbtn').getAttribute('aria-pressed') === 'true') $('termbtn').click();
-    if (r.kind === 'task' || r.kind === 'article') {
+    if (r.kind === 'task' || r.kind === 'article' || r.kind === 'reference') {
       if (r.ws && r.ws !== STATE.workspace) setWorkspace(r.ws);
       setMode(r.kind === 'task' ? 'board' : 'kb');
       if (r.kind === 'task') await openTask(r.path);

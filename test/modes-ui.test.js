@@ -61,3 +61,18 @@ test('switching workspace lands on an allowed mode and does not scan a Board tha
   assert.match(fn, /!ModesCore\.allowed\(currentEntry\(\), STATE\.mode\)\) setMode\(homeMode\(\)\)/);
   assert.match(fn, /ModesCore\.allowed\(currentEntry\(\), 'board'\)\) load\(\)/);
 });
+
+test('reference-core.js loads before app.js, and the KB view words its counts and chips through it', () => {
+  assert.ok(html.indexOf('<script src="reference-core.js"></script>') > 0);
+  assert.ok(html.indexOf('reference-core.js') < html.indexOf('<script src="app.js"></script>'));
+  assert.match(app, /ReferenceCore\.count\(STATE\.kb\.articles\)/);
+  assert.match(app, /ReferenceCore\.chips\(a\)/);
+  assert.match(app, /id="kb-edit-ref"/);
+  assert.match(css, /\.chip-stack\.ref-warn/);
+});
+
+test('the search panel offers a Reference tab and opens a reference hit in the Knowledge Base', () => {
+  const panel = read('search-panel.js');
+  assert.match(panel, /\['reference', 'Reference'\]/);
+  assert.match(panel, /r\.kind === 'article' \|\| r\.kind === 'reference'/);
+});
