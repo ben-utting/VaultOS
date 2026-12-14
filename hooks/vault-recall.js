@@ -1,6 +1,6 @@
 'use strict';
 // Claude Code UserPromptSubmit hook: before the agent answers, add the Knowledge
-// Base articles that best match the prompt. Silent unless a match is good (half
+// Base articles and reference pages that best match the prompt. Silent unless a match is good (half
 // the prompt's meaningful words), and it can never block or fail a prompt: any
 // problem means it prints nothing and exits 0. Runs in place from the app's
 // hooks/ folder, so it uses the app's own lib/.
@@ -19,7 +19,7 @@ async function recall({ prompt, cwd } = {}, { env = process.env, vaultDir = env.
   // In a VaultOS terminal only the warm server index is fast enough to wait on;
   // outside one (no terminal token) there is no server, so read the vault directly.
   const local = !env.VAULTOS_TERM_TOKEN;
-  const hits = await searchVault(text, { kind: 'article', board, limit: 3, minCoverage: 0.5 }, { env, vaultDir, local });
+  const hits = await searchVault(text, { kind: ['article', 'reference'], board, limit: 3, minCoverage: 0.5 }, { env, vaultDir, local });
   if (!hits || !hits.length) return '';
   const clip = (s) => (s.length > TLDR_MAX ? s.slice(0, TLDR_MAX - 1) + '…' : s);
   return [

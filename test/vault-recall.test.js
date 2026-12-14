@@ -141,3 +141,21 @@ test('vault-search --kind reference finds a reference page and prints its kind',
   assert.equal(lines[1].trim(), 'Estate/own-apps/gadget.md');
   assert.match(cli(dir, []).stderr, /article\|reference\|task\|note/);
 });
+
+test('recall also lists a matching reference page, and still leaves tasks and plain notes out', async (t) => {
+  const dir = vault(t);
+  const put = (rel, text) => { const f = path.join(dir, ...rel.split('/')); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+  put('Estate/own-apps/gadget.md', '---\ntype: reference\napp: gadget\ntitle: "Gadget safeguard connection page"\nupdated: 2026-12-02\n---\n\n> **TL;DR** The gadget keeps its safeguard connection settings under /srv/gadget.\n\nbody\n');
+  put('Estate/own-apps/loose-note.md', 'safeguard connection notes with no frontmatter at all\n');
+  const out = await recall({ prompt: 'why does the safeguard connection test fail', cwd: path.join(dir, 'Estate') }, { vaultDir: dir, env: {} });
+  assert.match(out, /\*\*Gadget safeguard connection page\*\* — `Estate\/own-apps\/gadget\.md` \(updated 2026-12-02\): The gadget keeps its safeguard connection settings/);
+  assert.ok(!out.includes('loose-note.md'), 'a plain note is still left out');
+  assert.ok(!out.includes('task.md'), 'tasks are still left out');
+  assert.equal(out.trim().split('\n')[0], '## Possibly relevant from the Knowledge Base (auto-recalled)');
+});
+
+test('recall asks the server for articles and reference pages together', async (t) => {
+  const { env, seen } = await fakeServer(t, []);
+  await recall({ prompt: 'why does the safeguard connection test fail' }, { env, vaultDir: '/nonexistent' });
+  assert.deepEqual(seen[0].body.kind, ['article', 'reference']);
+});
