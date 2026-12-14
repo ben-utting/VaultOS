@@ -244,3 +244,32 @@ test('a clash is only an error while Learn is on (an old install with a board ca
   assert.equal(s.learn.dir, 'Learning');
   assert.throws(() => S.validate({ ...withBoards(board('Learning')), features: { learn: true } }), /learn\.dir/);
 });
+
+test('a board may list the modes it offers, in order, and a board without the field has none', () => {
+  const s = S.validate(withBoards(board('Estate', { modes: ['kb', 'files'] }), board('Work')));
+  assert.deepEqual(s.boards[0].modes, ['kb', 'files']);
+  assert.equal('modes' in s.boards[1], false);
+  assert.deepEqual(S.validate(JSON.parse(JSON.stringify(s))), s);
+});
+
+test('a bad modes list is refused, naming the board', () => {
+  for (const modes of [[], 'kb', ['kb', 'kb'], ['kb', 'knowledge'], ['today', 'calendar']]) {
+    assert.throws(() => S.validate(withBoards(board('Estate', { modes }))), (e) => e instanceof S.SettingsError && /board "estate"/.test(e.message), JSON.stringify(modes));
+  }
+});
+
+test('updateBoard keeps modes through a rename, a hide and a reorder', () => {
+  const s = withBoards(board('Work'), board('Estate', { modes: ['kb', 'files'] }));
+  assert.deepEqual(S.updateBoard(s, 'estate', { label: 'Reference' }).boards[1].modes, ['kb', 'files']);
+  assert.deepEqual(S.updateBoard(s, 'estate', { index: 0 }).boards[0].modes, ['kb', 'files']);
+  assert.deepEqual(S.updateBoard(s, 'estate', { hidden: true }).boards[1].modes, ['kb', 'files']);
+  assert.equal('modes' in S.updateBoard(s, 'work', { label: 'Jobs' }).boards[0], false);
+});
+
+test('modes survive being saved and read back', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vaultos-modes-'));
+  const store = S.createSettingsStore(dir);
+  const next = S.validate(withBoards(board('Estate', { modes: ['kb', 'files'] })));
+  await store.save(next);
+  assert.deepEqual(store.load().boards[0].modes, ['kb', 'files']);
+});
