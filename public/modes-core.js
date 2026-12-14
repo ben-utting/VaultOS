@@ -31,5 +31,18 @@
     return null;
   }
 
-  return { MODE_IDS, validModes };
+  // A workspace entry (from /api/workspaces) with a `modes` list is restricted to it; without one it has every mode.
+  const restricted = (entry) => !!entry && Array.isArray(entry.modes);
+  const allowed = (entry, id) => !restricted(entry) || entry.modes.includes(id);
+
+  // The mode a workspace opens on. `available` is the ids whose feature is on (board, kb and files always are).
+  // Unrestricted: Today when it is on, else Board, as before. Restricted: the first entry of its list that is available,
+  // in the list's own order, so ["kb", "files"] opens on the Knowledge Base even though the sidebar lists Files first.
+  function landing(entry, available) {
+    const on = (id) => ALWAYS.includes(id) || (available || []).includes(id);
+    if (!restricted(entry)) return (available || []).includes('today') ? 'today' : 'board';
+    return entry.modes.find(on) || 'kb';
+  }
+
+  return { MODE_IDS, validModes, restricted, allowed, landing };
 });

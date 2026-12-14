@@ -1819,7 +1819,7 @@ app.post('/api/settings/password', settingsGuard, (req, res) => {
 // folder) lets the search panel keep file hits inside the visible workspaces.
 app.get('/api/workspaces', (req, res) => {
   const s = SETTINGS();
-  res.json(s ? visibleBoards(s).map(({ key, label, dir }) => ({ key, label, dir })) : []);
+  res.json(s ? visibleBoards(s).map(({ key, label, dir, modes }) => ({ key, label, dir, ...(modes ? { modes } : {}) })) : []);
 });
 
 // ---------- Read API ----------

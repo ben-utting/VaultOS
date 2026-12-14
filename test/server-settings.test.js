@@ -273,3 +273,40 @@ test('an unexpected failure is a generic 500 without the raw message', async (t)
   assert.equal(r.body.error, 'Could not update the workspace');
   assert.ok(!r.text.includes(s.vault));
 });
+
+test('/api/workspaces carries modes only where a board has them, and a rename or reorder through the API keeps them', async (t) => {
+  const { writePassword } = require('../lib/password');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vaultos-modes-'));
+  const d = { vault: path.join(root, 'vault'), data: path.join(root, 'data'), home: path.join(root, 'home') };
+  fs.mkdirSync(d.vault);
+  fs.mkdirSync(d.home);
+  seedVault(d.vault, {
+    '.vaultos/settings.json': JSON.stringify({
+      version: 1, setupDone: true,
+      boards: [
+        { key: 'work', dir: 'Work', label: 'Work', hidden: false },
+        { key: 'estate', dir: 'Estate', label: 'Estate', hidden: false, modes: ['kb', 'files'] },
+      ],
+      features: { today: false }, today: { dir: 'Work/Today' },
+    }),
+    'Work/_tasks/Board.md': '---\n\nkanban-plugin: board\n\n---\n',
+  });
+  writePassword(d.data, PASSWORD);
+  const srv = await startServer({ vault: d.vault, data: d.data, home: d.home });
+  t.after(async () => { await srv.stop(); fs.rmSync(root, { recursive: true, force: true }); });
+  const cookie = await login(srv.base, PASSWORD);
+  const list = async () => (await call(srv.base, 'GET', '/api/workspaces', { cookie })).body;
+  assert.deepEqual(await list(), [
+    { key: 'work', label: 'Work', dir: 'Work' },
+    { key: 'estate', label: 'Estate', dir: 'Estate', modes: ['kb', 'files'] },
+  ]);
+  const renamed = await call(srv.base, 'PATCH', '/api/settings/boards/estate', { cookie, body: { label: 'Reference', index: 0 } });
+  assert.equal(renamed.status, 200);
+  assert.deepEqual(await list(), [
+    { key: 'estate', label: 'Reference', dir: 'Estate', modes: ['kb', 'files'] },
+    { key: 'work', label: 'Work', dir: 'Work' },
+  ]);
+  const onDisk = JSON.parse(fs.readFileSync(path.join(d.vault, '.vaultos', 'settings.json'), 'utf8'));
+  assert.deepEqual(onDisk.boards[0].modes, ['kb', 'files']);
+  assert.equal('modes' in onDisk.boards[1], false);
+});

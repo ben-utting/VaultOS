@@ -24,3 +24,31 @@ test('validModes refuses anything else with a plain message', () => {
   assert.match(MC.validModes(['kb', 'knowledge']), /knowledge/);
   assert.match(MC.validModes([]), /at least one/i);
 });
+
+const ALL = ['today', 'board', 'calendar', 'files', 'kb', 'notes', 'learn', 'automations'];
+const ESTATE = { key: 'estate', modes: ['kb', 'files'] };
+
+test('restricted and allowed: no list means every mode', () => {
+  assert.equal(MC.restricted(undefined), false);
+  assert.equal(MC.restricted({ key: 'work' }), false);
+  assert.equal(MC.restricted(ESTATE), true);
+  for (const id of ALL) assert.equal(MC.allowed(undefined, id), true, id);
+  for (const id of ALL) assert.equal(MC.allowed({ key: 'work' }, id), true, id);
+  assert.deepEqual(ALL.filter((id) => MC.allowed(ESTATE, id)), ['files', 'kb']);
+});
+
+test('landing: the first mode in the list that is available, else the old home mode', () => {
+  assert.equal(MC.landing(ESTATE, ALL), 'kb');                                          // array order, not sidebar order
+  assert.equal(MC.landing({ modes: ['files', 'kb'] }, ALL), 'files');
+  assert.equal(MC.landing({ modes: ['calendar', 'kb'] }, ['board', 'kb', 'files']), 'kb');   // calendar is off
+  assert.equal(MC.landing({ modes: ['today', 'kb'] }, ['board', 'kb', 'files']), 'kb');
+  assert.equal(MC.landing({ modes: ['board', 'kb'] }, ['board', 'kb', 'files']), 'board');
+  assert.equal(MC.landing(undefined, ALL), 'today');
+  assert.equal(MC.landing({ key: 'work' }, ['board', 'kb', 'files']), 'board');
+  assert.equal(MC.landing(undefined, ['board', 'kb', 'files', 'calendar']), 'board');
+});
+
+test('landing never returns a mode that is off, even for a list that names only one', () => {
+  assert.equal(MC.landing({ modes: ['learn', 'files'] }, ['board', 'kb', 'files']), 'files');
+  assert.equal(MC.landing({ modes: ['notes', 'kb'] }, ['board', 'kb', 'files']), 'kb');
+});
