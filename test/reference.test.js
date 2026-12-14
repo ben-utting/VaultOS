@@ -11,7 +11,7 @@ const R = require('../lib/reference');
 
 const TEMPLATE = `---
 type: reference
-app: ""                  # slug, matches the file name, e.g. kitchenos
+app: ""                  # slug, matches the file name, e.g. kantry
 title: ""
 box: ""                  # e.g. CT 207, VM 108
 ip: ""

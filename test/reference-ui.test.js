@@ -5,11 +5,11 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const RC = require('../public/reference-core');
 
-const page = (over = {}) => ({ kind: 'reference', ref: { app: 'kitchenos', box: 'CT 901', tier: 'own-app', verified: '2026-12-04' }, stale: false, ageDays: 10, ...over });
+const page = (over = {}) => ({ kind: 'reference', ref: { app: 'kantry', box: 'CT 901', tier: 'own-app', verified: '2026-12-04' }, stale: false, ageDays: 10, ...over });
 
 test('chips: app, box, tier and verified, in that order', () => {
   assert.deepEqual(RC.chips(page()), [
-    { kind: 'app', label: 'kitchenos', warn: false },
+    { kind: 'app', label: 'kantry', warn: false },
     { kind: 'box', label: 'CT 901', warn: false },
     { kind: 'tier', label: 'own-app', warn: false },
     { kind: 'verified', label: 'verified 2026-12-04', warn: false },

@@ -23,7 +23,7 @@ const page = ({ app, title, box = 'CT 901', tier = 'own-app', verified, tldr = `
   '## What it is', '', `Notes about ${app}.${extra}`, '', body, '',
 ].join('\n');
 
-const KITCHEN = 'Estate/own-apps/kitchenos.md';
+const KITCHEN = 'Estate/own-apps/kantry.md';
 const PROXY = 'Estate/infra/proxy.md';
 const WIKI = 'Estate/third-party/wiki.md';
 const BLOCK = 'Estate/infra/blocklist.md';
@@ -44,8 +44,8 @@ async function estateServer(t, files = {}, { env, links = {} } = {}) {
       features: { today: false, morningRead: true }, today: { dir: 'Work/Today', timezone: zoneAtHour(8) },
     }),
     'Work/_tasks/Board.md': board,
-    [ARTICLE]: '---\ntype: article\ntitle: "Runbook"\nupdated: 2026-10-20\n---\n\n> **TL;DR** A runbook.\n\nSee [[kitchenos]].\n',
-    [KITCHEN]: page({ app: 'kitchenos', title: 'KitchenOS', verified: ago(10), extra: ' It links to [[proxy]] and [[own-apps]].' }),
+    [ARTICLE]: '---\ntype: article\ntitle: "Runbook"\nupdated: 2026-10-20\n---\n\n> **TL;DR** A runbook.\n\nSee [[kantry]].\n',
+    [KITCHEN]: page({ app: 'kantry', title: 'Pantry', verified: ago(10), extra: ' It links to [[proxy]] and [[own-apps]].' }),
     [PROXY]: page({ app: 'proxy', tier: 'infra', box: 'CT 100', verified: ago(120) }),
     [WIKI]: page({ app: 'wiki', tier: 'third-party', box: 'VM 300' }),
     [BLOCK]: '﻿' + page({ app: 'blocklist', tier: 'infra', verified: ago(5) }).replace(/\n/g, '\r\n').replace('services: [demo.service]', 'services:\r\n  - a.service\r\n  - b.service'),
@@ -84,9 +84,9 @@ test('a card carries the folder as its collection, the TL;DR, and the estate fie
   const k = articles.find((a) => a.path === KITCHEN);
   assert.equal(k.collection, 'own-apps');
   assert.equal(k.collectionName, 'own-apps');
-  assert.equal(k.title, 'KitchenOS');
-  assert.equal(k.excerpt, 'What kitchenos is for.');
-  assert.equal(k.ref.app, 'kitchenos');
+  assert.equal(k.title, 'Pantry');
+  assert.equal(k.excerpt, 'What kantry is for.');
+  assert.equal(k.ref.app, 'kantry');
   assert.equal(k.ref.box, 'CT 901');
   assert.equal(k.ref.tier, 'own-app');
   assert.equal(k.ref.verified, ago(10));
@@ -123,9 +123,9 @@ test('the page route returns html, a table of contents and the fields, and refus
   const r = await s.get(`/api/kb/article?ws=estate&path=${encodeURIComponent(KITCHEN)}`);
   assert.equal(r.status, 200);
   assert.equal(r.body.kind, 'reference');
-  assert.match(r.body.html, /Notes about kitchenos/);
+  assert.match(r.body.html, /Notes about kantry/);
   assert.ok(r.body.toc.some((h) => h.text === 'What it is'));
-  assert.equal(r.body.ref.dns, 'kitchenos.example');
+  assert.equal(r.body.ref.dns, 'kantry.example');
   assert.equal(r.body.stale, false);
   assert.equal('body' in r.body, false);
   for (const p of ['Estate/own-apps/job/task.md', 'Estate/own-apps/job/notes.md', 'Estate/_Templates/reference.md', 'Estate/own-apps/other.md', 'Estate/missing.md', 'Work/1. ops/01-runbook/article.md']) {
@@ -139,7 +139,7 @@ test('wikilinks reach a page by its app name or file name, never by its folder',
   assert.match(r.body.html, /href="#kb\/Estate%2Finfra%2Fproxy\.md"/);
   assert.doesNotMatch(r.body.html, /href="#kb\/[^"]*own-apps/);
   const back = await s.get(`/api/kb/article?ws=estate&path=${encodeURIComponent(PROXY)}`);
-  assert.ok(back.body.related.some((x) => x.path === KITCHEN));   // linked from kitchenos, so it is related
+  assert.ok(back.body.related.some((x) => x.path === KITCHEN));   // linked from kantry, so it is related
 });
 
 test('articles keep their payload apart from the new kind, and sort and read as before', async (t) => {
@@ -153,7 +153,7 @@ test('articles keep their payload apart from the new kind, and sort and read as 
   const page = await s.get(`/api/kb/article?ws=work&path=${encodeURIComponent(ARTICLE)}`);
   assert.equal(page.status, 200);
   assert.equal(page.body.kind, 'article');
-  assert.match(page.body.html, /kitchenos/);   // the link names a page this workspace does not have, so it stays plain text
+  assert.match(page.body.html, /kantry/);   // the link names a page this workspace does not have, so it stays plain text
   assert.doesNotMatch(page.body.html, /href="#kb\//);
 });
 
@@ -198,14 +198,14 @@ test('the PDF export builds for a reference page', async (t) => {
   const res = await fetch(`${s.srv.base}/api/kb/article.pdf?ws=estate&path=${encodeURIComponent(KITCHEN)}&format=html`, { headers: { cookie: s.cookie } });
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.match(html, /KitchenOS/);
+  assert.match(html, /Pantry/);
   assert.doesNotMatch(html, /undefined|\bnull\b/);
 });
 
 test('the KB search box finds reference pages by words in them, and a mid-word fragment still works', async (t) => {
   const s = await estateServer(t);
   const find = async (q) => (await s.get(`/api/kb?ws=estate&q=${encodeURIComponent(q)}`)).body.articles.map((a) => a.path);
-  assert.deepEqual(await find('kitchenos'), [KITCHEN]);
+  assert.deepEqual(await find('kantry'), [KITCHEN]);
   assert.equal((await find('Notes about prox'))[0], PROXY);   // ranked: the page that matches the fragment first
-  assert.deepEqual(await find('itchenos'), [KITCHEN]);
+  assert.deepEqual(await find('antry'), [KITCHEN]);
 });

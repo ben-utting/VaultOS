@@ -395,7 +395,7 @@ async function loadArticleRaw(full) {
 
 // A reference page (spec 2026-12-14): the same envelope as an article, so lists, routes and links need no second path,
 // plus `ref` (every field the estate design names), and `stale` / `ageDays` worked out against today in the Today zone.
-// The file's own name is the page's name: Estate/own-apps/kitchenos.md, not a folder holding article.md. Null when the
+// The file's own name is the page's name: Estate/own-apps/<app>.md, not a folder holding article.md. Null when the
 // file stopped being a reference page between the scan's check and this read.
 async function loadReferenceRaw(full, tz) {
   const [raw, stat] = await Promise.all([fsp.readFile(full, 'utf8'), fsp.stat(full)]);
