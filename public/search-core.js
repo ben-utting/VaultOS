@@ -15,7 +15,7 @@
   else root.SearchCore = f();
 })(typeof self !== 'undefined' ? self : this, function () {
   const CAP = 5;
-  const GROUPS = [['task', 'Tasks'], ['article', 'Articles'], ['note', 'Notes'], ['file', 'Files']];
+  const GROUPS = [['task', 'Tasks'], ['article', 'Articles'], ['reference', 'Reference'], ['note', 'Notes'], ['file', 'Files']];
 
   // Ctrl+F / Ctrl+K (Cmd on a Mac) open; a second Ctrl+F inside the open panel gives the key back to the browser.
   // With a document on screen (inDoc: a file open in Files), Ctrl+F is the browser's find; Ctrl+K still opens.

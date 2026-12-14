@@ -128,3 +128,16 @@ test('the recall hook script never fails a prompt', (t) => {
   assert.equal(hook(dir, 'not json').stdout, '');
   assert.match(hook(dir, JSON.stringify({ prompt: 'safeguard connection test failing again', cwd: '/elsewhere' })).stdout, /Safeguard connection test/);
 });
+
+test('vault-search --kind reference finds a reference page and prints its kind', (t) => {
+  const dir = vault(t);
+  const f = path.join(dir, 'Estate', 'own-apps', 'gadget.md');
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f, '---\ntype: reference\napp: gadget\ntitle: "Gadget page"\nverified: 2026-12-01\nupdated: 2026-12-02\n---\n\n> **TL;DR** The gadget app.\n');
+  const r = cli(dir, ['gadget', '--kind', 'reference']);
+  assert.equal(r.status, 0);
+  const lines = r.stdout.split('\n');
+  assert.match(lines[0], /^1\. Gadget page {2,}\[reference · 2026-12-02\]$/);
+  assert.equal(lines[1].trim(), 'Estate/own-apps/gadget.md');
+  assert.match(cli(dir, []).stderr, /article\|reference\|task\|note/);
+});

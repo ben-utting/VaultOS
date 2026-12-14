@@ -184,3 +184,13 @@ test('the cached file listings see a write made in the app at once', async (t) =
   assert.ok((await recent()).includes('Work/fresh-upload.txt'));
   assert.deepEqual(await find('fresh-upload'), ['Work/fresh-upload.txt']);
 });
+
+test('kind=reference finds a reference page and nothing else; an unknown kind is still refused', async (t) => {
+  const s = await srvWith(t, true, {
+    'Home/Estate/own-apps/gadget.md': '---\ntype: reference\napp: gadget\ntitle: "Gadget"\nverified: 2026-12-01\n---\n\n> **TL;DR** The boiler gadget.\n',
+  });
+  assert.deepEqual(await paths(s, 'q=boiler&kind=reference'), ['Home/Estate/own-apps/gadget.md']);
+  const body = await (await get(s, 'q=boiler&kind=reference')).json();
+  assert.equal(body.results[0].kind, 'reference');
+  assert.equal((await get(s, 'q=boiler&kind=bogus')).status, 400);
+});

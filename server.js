@@ -1925,7 +1925,7 @@ async function rankArticles(articles, q, wsDir) {
   const substring = () => articles.filter((a) =>
     [a.title, a.stack.join(' '), a.tickets, a.collectionName, a.body].join('\n').toLowerCase().includes(q));
   try {
-    const hits = await searchIndex.search(q, { kind: 'article', under: relOf(wsDir) + '/', limit: articles.length || 1, prefix: true });
+    const hits = await searchIndex.search(q, { kind: ['article', 'reference'], under: relOf(wsDir) + '/', limit: articles.length || 1, prefix: true });
     const byPath = new Map(articles.map((a) => [a.path, a]));
     const ranked = hits.map((h) => byPath.get(h.path)).filter(Boolean);
     return ranked.length ? ranked : substring();
@@ -2649,7 +2649,7 @@ const fsListings = {
 // the in-memory index. Hidden workspaces, folders that are not a workspace, the
 // Today folder and _tasks/ never appear. `terms` is how many index tokens q held
 // (0 for a stopword-only query, which is a valid, empty search).
-const SEARCH_KINDS = new Set(['task', 'article', 'note']);
+const SEARCH_KINDS = new Set(['task', 'article', 'reference', 'note']);
 app.get('/api/search', async (req, res) => {
   const q = String(req.query.q || '').trim();
   if (!q) return res.status(400).json({ error: 'q is required' });

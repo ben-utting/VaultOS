@@ -201,3 +201,11 @@ test('the PDF export builds for a reference page', async (t) => {
   assert.match(html, /KitchenOS/);
   assert.doesNotMatch(html, /undefined|\bnull\b/);
 });
+
+test('the KB search box finds reference pages by words in them, and a mid-word fragment still works', async (t) => {
+  const s = await estateServer(t);
+  const find = async (q) => (await s.get(`/api/kb?ws=estate&q=${encodeURIComponent(q)}`)).body.articles.map((a) => a.path);
+  assert.deepEqual(await find('kitchenos'), [KITCHEN]);
+  assert.equal((await find('Notes about prox'))[0], PROXY);   // ranked: the page that matches the fragment first
+  assert.deepEqual(await find('itchenos'), [KITCHEN]);
+});

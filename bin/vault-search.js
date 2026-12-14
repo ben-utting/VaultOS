@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 'use strict';
-// vault-search <query…> [--kind article|task|note] [--board <name>] [--limit N] [--json]
+// vault-search <query…> [--kind article|reference|task|note] [--board <name>] [--limit N] [--json]
 // Ranked search of the vault for any agent: newer and curated (article) first.
 const { searchVault } = require('../lib/search-client');
 
-const USAGE = 'usage: vault-search <words…> [--kind article|task|note] [--board <name>] [--limit N] [--json]';
+const USAGE = 'usage: vault-search <words…> [--kind article|reference|task|note] [--board <name>] [--limit N] [--json]';
 
 function parse(argv) {
   const words = [];

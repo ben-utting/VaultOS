@@ -75,3 +75,10 @@ test('highlight escapes then marks', () => {
   assert.equal(SC.highlight('a & b', 'amp'), 'a &amp; b');
   assert.equal(SC.highlight('x < y > "z"', 'lt gt quot'), 'x &lt; y &gt; &quot;z&quot;');
 });
+
+test('groupResults: Reference comes after Articles, before Notes', () => {
+  const r = (kind, i) => ({ kind, path: `${kind}/${i}.md`, title: `${kind} ${i}` });
+  const g = SC.groupResults([r('note', 1), r('reference', 1), r('article', 1), r('reference', 2)], [], { type: 'all' });
+  assert.deepEqual(g.map((x) => [x.key, x.label, x.total]), [['article', 'Articles', 1], ['reference', 'Reference', 2], ['note', 'Notes', 1]]);
+  assert.deepEqual(SC.groupResults([r('reference', 1), r('note', 1)], [], { type: 'reference' }).map((x) => x.key), ['reference']);
+});

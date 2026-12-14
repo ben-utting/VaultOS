@@ -181,3 +181,45 @@ test('a task result carries its status; a note does not', async (t) => {
   assert.equal(task.status, 'review');
   assert.ok(!('status' in note));
 });
+
+const REF = (app, tldr, extra = '') => `---\ntype: reference\napp: ${app}\ntitle: "${app} page"\ntier: own-app\nverified: 2026-12-01\n---\n\n> **TL;DR** ${tldr}\n\nWhere ${app} keeps its state.${extra}\n`;
+
+test('a note whose frontmatter says type: reference is a reference, with its TL;DR as the snippet', async (t) => {
+  const dir = vault(t, {
+    'Estate/own-apps/gadget.md': REF('gadget', 'The gadget app tracks gadgets.'),
+    'Estate/own-apps/plain.md': 'gadget notes without any frontmatter\n',
+    'Estate/own-apps/job/task.md': 'gadget task\n',
+    'Estate/own-apps/job/article.md': 'gadget article\n',
+  });
+  const idx = createIndex(dir);
+  const all = await idx.search('gadget');
+  const kinds = Object.fromEntries(all.map((r) => [r.path, r.kind]));
+  assert.equal(kinds['Estate/own-apps/gadget.md'], 'reference');
+  assert.equal(kinds['Estate/own-apps/plain.md'], 'note');
+  assert.deepEqual(paths(await idx.search('gadget', { kind: 'reference' })), ['Estate/own-apps/gadget.md']);
+  assert.ok(!paths(await idx.search('gadget', { kind: 'note' })).includes('Estate/own-apps/gadget.md'));
+  assert.deepEqual(paths(await idx.search('gadget', { kind: ['article', 'reference'] })).sort(), ['Estate/own-apps/gadget.md', 'Estate/own-apps/job/article.md']);
+  assert.equal((await idx.search('gadget', { kind: 'reference' }))[0].snippet, 'The gadget app tracks gadgets.');
+  assert.equal((await idx.search('gadget', { kind: 'reference' }))[0].title, 'gadget page');
+});
+
+test('a reference page outranks a plain note that says the same, and a Windows-saved page is still found', async (t) => {
+  const dir = vault(t, {
+    'Estate/a/widget.md': REF('widget', 'Widget.'),
+    'Estate/a/widget-notes.md': '# widget\n\nWhere widget keeps its state. Widget.\n',
+    'Estate/b/crlf.md': '\ufeff' + REF('sprocket', 'Sprocket.').replace(/\n/g, '\r\n'),
+  });
+  const idx = createIndex(dir);
+  const ranked = paths(await idx.search('widget state'));
+  assert.equal(ranked[0], 'Estate/a/widget.md');
+  assert.deepEqual(paths(await idx.search('sprocket', { kind: 'reference' })), ['Estate/b/crlf.md']);
+});
+
+test('a reference page with no title uses its app name, then its file name', async (t) => {
+  const dir = vault(t, {
+    'Estate/a/one.md': '---\ntype: reference\napp: oneapp\n---\n\nzebra body\n',
+    'Estate/a/two.md': '---\ntype: reference\n---\n\nzebra body\n',
+  });
+  const r = Object.fromEntries((await createIndex(dir).search('zebra', { kind: 'reference' })).map((x) => [x.path, x.title]));
+  assert.deepEqual(r, { 'Estate/a/one.md': 'oneapp', 'Estate/a/two.md': 'two' });
+});
