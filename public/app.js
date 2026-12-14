@@ -132,7 +132,12 @@ const notesOn = () => !!(ME.notes && ME.notes.enabled);   // Notes mode and capt
 const automationsOn = () => !!ME.features.automations;   // the Automations tab (live: setting on and TERMINAL allowed)
 const learnOn = () => !!(ME.learn && ME.learn.enabled);   // Learn mode (ME.learn: { enabled, dir })
 const calendarOn = () => !!ME.features.calendar;   // Calendar mode, the Due bell and Today's Coming up card
-const homeMode = () => (todayOn() ? 'today' : 'board');   // the mode VaultOS opens on
+// The workspace's own entry from /api/workspaces (undefined until that has answered), and the modes this VaultOS has on.
+// A workspace may offer fewer than that (its `modes` list), which ModesCore decides.
+const currentEntry = () => WORKSPACE_LIST.find((w) => w.key === STATE.workspace);
+const availableModes = () => ['board', 'kb', 'files', ...(todayOn() ? ['today'] : []), ...(calendarOn() ? ['calendar'] : []),
+  ...(notesOn() ? ['notes'] : []), ...(learnOn() ? ['learn'] : []), ...(automationsOn() ? ['automations'] : [])];
+const homeMode = () => ModesCore.landing(currentEntry(), availableModes());   // the mode VaultOS opens on
 const agentLabel = () => (ME.agent ? ME.agent.label : null);   // null: no agent, or the terminal is off
 async function fetchMe() {
   const me = await fetch('/api/me').then((r) => r.json()).catch(() => ({ authed: false }));
@@ -1273,6 +1278,7 @@ $('d-refresh').addEventListener('click', () => {
 // Knowledge Base view
 // ========================================================================
 function setMode(mode) {
+  if (!ModesCore.allowed(currentEntry(), mode)) mode = homeMode();   // this workspace does not offer it (spec 2026-12-14)
   if (mode === 'today' && !todayOn()) mode = 'board';   // Today is off: nothing to show (a Refresh's 'today' too)
   if (mode === 'notes' && !notesOn()) mode = homeMode();
   if (mode === 'automations' && !automationsOn()) mode = homeMode();
@@ -1353,9 +1359,11 @@ $('mode-learn').addEventListener('click', () => setMode('learn'));
 const MNAV = [...document.querySelectorAll('#mobile-nav button')];
 // More (no twin) is the current tab while the mode is one of its sheet's (spec 2026-11-19 §6).
 const MORE_MODES = ['notes', 'kb', 'learn', 'automations'];
+// A restricted workspace without a Board has its own Knowledge Base tab, so KB is no longer one of More's.
+const kbTabOn = () => !$('mnav-kb').classList.contains('hidden');
 function syncMobileNav() {
   for (const b of MNAV) if (b.dataset.for) b.classList.toggle('active', $(b.dataset.for).classList.contains('active'));
-  $('mnav-more').classList.toggle('active', MORE_MODES.includes(STATE.mode));
+  $('mnav-more').classList.toggle('active', MORE_MODES.includes(STATE.mode) && !(STATE.mode === 'kb' && kbTabOn()));
 }
 // A mode tab (or a More-sheet mode row, sidebar.js) while the full-screen terminal is up means "take me there", so
 // it minimises the terminal as well (the shells keep running). Same for an open task sheet, which would otherwise sit
@@ -2280,6 +2288,7 @@ function renderWorkspaceSwitcher() {
   else { chip.removeAttribute('aria-haspopup'); chip.removeAttribute('aria-expanded'); closeWsMenu({ focus: false }); }
   if (wsMenuOpen()) renderWsMenu();
   if (secOpen('ws')) renderWsList();
+  applyWorkspaceModes();
 }
 
 // The chip's menu. Escape and a click outside close it, like the Settings sheet; ↑/↓ move, Enter picks.
@@ -2342,6 +2351,24 @@ document.addEventListener('click', (e) => {
 }, true);
 window.addEventListener('resize', () => closeWsMenu({ focus: false }));
 
+// Hides the modes the active workspace does not offer, on the sidebar button, its phone tab and its More-sheet row
+// together, and gives a workspace with no Board its own Knowledge Base tab. Runs whenever the workspace list, the
+// workspace or the features change.
+function applyWorkspaceModes() {
+  const entry = currentEntry();
+  for (const id of ModesCore.MODE_IDS) {
+    const off = !ModesCore.allowed(entry, id);
+    for (const el of document.querySelectorAll(`#mode-${id}, #mobile-nav [data-for="mode-${id}"], #more-sheet [data-for="mode-${id}"]`)) {
+      if (off) el.setAttribute('data-ws-off', ''); else el.removeAttribute('data-ws-off');
+    }
+  }
+  const kbTab = ModesCore.restricted(entry) && ModesCore.allowed(entry, 'kb') && !ModesCore.allowed(entry, 'board');
+  $('mnav-kb').classList.toggle('hidden', !kbTab);
+  const moreKb = document.querySelector('#more-sheet [data-for="mode-kb"]');
+  if (kbTab) moreKb.setAttribute('data-ws-off', '');
+  syncMobileNav();
+}
+
 async function loadWorkspaces() {
   try { WORKSPACE_LIST = await api('/api/workspaces'); }
   catch { return; }
@@ -2401,7 +2428,12 @@ function setWorkspace(key) {
   $('kb-reader').scrollTop = 0;
   window.scrollTo(0, 0);
 
-  if (STATE.mode === 'kb') loadKB(); else load();
+  applyWorkspaceModes();
+  // A workspace may not offer the mode on screen: go to its landing mode. Otherwise refill what this mode shows, and
+  // scan the Board only where there is one.
+  if (!ModesCore.allowed(currentEntry(), STATE.mode)) setMode(homeMode());
+  else if (STATE.mode === 'kb') loadKB();
+  else if (ModesCore.allowed(currentEntry(), 'board')) load();
   if (STATE.mode === 'today') Today.onWorkspace();   // Next's Board fallback follows the chip
   KbMorning.check();   // a workspace with nothing to read earlier may have one
 }
@@ -2774,7 +2806,8 @@ async function start({ restore = false } = {}) {
   applyMe();
   await loadWorkspaces();
   await importLocalReads();   // before the first KB load, so it shows the imported history
-  await load();
+  // A workspace with no Board has nothing to scan; load() is also what first shows the app, so that is done here.
+  if (ModesCore.allowed(currentEntry(), 'board')) await load(); else $('app').classList.remove('hidden');
   // A file in its own browser tab (/?view=, workbench.js FX_SOLO): Files mode and that file, nothing else. No
   // Today, no Morning read card, no restoring the last mode.
   if (FX_SOLO) { setMode('files'); return; }

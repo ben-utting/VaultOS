@@ -1780,6 +1780,9 @@ body.fx-solo .sidebar { display: none; }
    ⋮ menu. --mnav-h is the bar's real height, safe-area inset included, and
    every full-height view below subtracts it. */
 .mobile-nav, .mh-brand, #search-btn-m, .more-sheet, .more-scrim { display: none; }
+/* A mode the active workspace does not offer (its `modes` list, public/modes-core.js): off in the sidebar, the tab bar and
+   the More sheet alike. Its own attribute, so the feature switches that toggle `hidden` cannot bring it back. */
+[data-ws-off] { display: none !important; }
 .kb-back-short { display: none; }
 @media (max-width: 700px) {
   body { --mnav-h: calc(58px + env(safe-area-inset-bottom)); }
