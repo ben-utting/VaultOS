@@ -38,6 +38,7 @@ const { SETTINGS_REL, createSettingsStore, visibleBoards, defaults: settingsDefa
 const { parseAllowedHosts, hostAllowed, safeHost } = require('./lib/host-check');
 const { writeRootKit, writeBoardKit, updateAgentsBlock } = require('./lib/starter-kit');
 const { zonedDate } = require('./lib/today-note');
+const { createReferenceProbe, parseReferencePage, referenceFields, verifiedStatus } = require('./lib/reference');
 const { legacySettings } = require('./lib/migrate');
 const { setupStage, stepsFor, folderCheck, windowOpen } = require('./lib/setup');
 const { createConnectorService, ConnectorError } = require('./lib/connector-service');
@@ -306,10 +307,18 @@ function slugify(text) {
     .replace(/^-|-$/g, '') || 'section';
 }
 
+// Reference pages (type: reference, lib/reference.js) are looked for only in a folder that holds no task.md and no
+// article.md: a job's own notes are not KB pages, and skipping those folders keeps the scan from opening most of the
+// vault's .md files. So a reference page dropped into a job folder is not seen.
+const REFERENCES = createReferenceProbe();
+const NOT_A_PAGE = new Set(['task.md', 'article.md', 'board.md']);
+
 async function walkKB(dir, out) {
   let entries;
   try { entries = await fsp.readdir(dir, { withFileTypes: true }); }
   catch { return out; }
+  const jobFolder = entries.some((e) => e.name === 'task.md' || e.name === 'article.md');
+  const candidates = [];
   for (const e of entries) {
     if (e.name.startsWith('.')) continue;
     const full = path.join(dir, e.name);
@@ -318,8 +327,12 @@ async function walkKB(dir, out) {
       await walkKB(full, out);
     } else if (e.name === 'article.md') {
       out.push(full);
+    } else if (!jobFolder && e.isFile() && e.name.toLowerCase().endsWith('.md') && !NOT_A_PAGE.has(e.name.toLowerCase())) {
+      candidates.push(full);
     }
   }
+  const yes = await Promise.all(candidates.map((f) => REFERENCES.isReference(f)));
+  candidates.forEach((f, i) => { if (yes[i]) out.push(f); });
   return out;
 }
 
@@ -360,6 +373,7 @@ async function loadArticleRaw(full) {
   const collection = segs[1] || '(root)';
   const stack = Array.isArray(meta.stack) ? meta.stack : (meta.stack ? [meta.stack] : []);
   return {
+    kind: 'article',
     path: rel,
     collection,
     collectionName: collectionName(collection),
@@ -379,6 +393,43 @@ async function loadArticleRaw(full) {
   };
 }
 
+// A reference page (spec 2026-12-14): the same envelope as an article, so lists, routes and links need no second path,
+// plus `ref` (every field the estate design names), and `stale` / `ageDays` worked out against today in the Today zone.
+// The file's own name is the page's name: Estate/own-apps/kitchenos.md, not a folder holding article.md. Null when the
+// file stopped being a reference page between the scan's check and this read.
+async function loadReferenceRaw(full, tz) {
+  const [raw, stat] = await Promise.all([fsp.readFile(full, 'utf8'), fsp.stat(full)]);
+  const page = parseReferencePage(raw);
+  if (!page) return null;
+  const rel = relOf(full);
+  const segs = path.dirname(rel).split('/');
+  const collection = segs[1] || '(root)';
+  const ref = referenceFields(page.meta);
+  const updated = typeof page.meta.updated === 'string' && /^\d{4}-\d{2}-\d{2}/.test(page.meta.updated)
+    ? page.meta.updated.slice(0, 10) : zonedDate(new Date(stat.mtimeMs), tz);
+  return {
+    kind: 'reference',
+    path: rel,
+    collection,
+    collectionName: collectionName(collection),
+    title: ref.title || ref.app || path.basename(rel, '.md'),
+    area: '',
+    stack: [],
+    tickets: '',
+    job: '',
+    status: 'published',
+    created: '',
+    updated,
+    mtime: stat.mtimeMs,
+    minutes: 0,
+    excerpt: articleExcerpt(page.body),
+    diagrams: [],
+    ref,
+    ...verifiedStatus(ref.verified, zonedDate(new Date(), tz)),
+    body: page.body,
+  };
+}
+
 // Build a resolver from a link target to an article's rel path. Accepts the
 // full path (with or without .md), the job folder name, or the title.
 function buildResolver(articles) {
@@ -388,7 +439,10 @@ function buildResolver(articles) {
     const noExt = a.path.replace(/\.md$/, '');
     add(a.path, a.path);
     add(noExt, a.path);
-    add(path.basename(path.dirname(a.path)), a.path);        // job folder slug
+    if (a.kind === 'reference') {                            // a page is named by its file and its app, not its tier folder
+      add(path.basename(a.path, '.md'), a.path);
+      add(a.ref.app, a.path);
+    } else add(path.basename(path.dirname(a.path)), a.path);   // job folder slug
     add(a.title, a.path);
   }
   return (target) => byKey.get(String(target).toLowerCase().replace(/\.md$/, '')) || null;
@@ -424,10 +478,20 @@ function headingsAndToc(html) {
   return { html: out, toc };
 }
 
+// Articles first, newest first; then reference pages by folder and title, which is how an app is looked up.
+function kbOrder(a, b) {
+  if (a.kind !== b.kind) return a.kind === 'article' ? -1 : 1;
+  if (a.kind === 'reference') return a.collection.localeCompare(b.collection) || a.title.localeCompare(b.title);
+  return (b.updated || '').localeCompare(a.updated || '') || a.title.localeCompare(b.title);
+}
+
 async function scanKB(wsDir) {
   const files = await walkKB(wsDir, []);
-  const articles = await Promise.all(files.map(loadArticleRaw));
-  articles.sort((a, b) => (b.updated || '').localeCompare(a.updated || '') || a.title.localeCompare(b.title));
+  const s = SETTINGS();
+  const tz = (s && s.today.timezone) || 'UTC';
+  const loaded = await Promise.all(files.map((f) => (path.basename(f) === 'article.md' ? loadArticleRaw(f) : loadReferenceRaw(f, tz))));
+  const articles = loaded.filter(Boolean);
+  articles.sort(kbOrder);
   return articles;
 }
 
@@ -1823,21 +1887,30 @@ function withReads(articles, wsKey) {
   const entries = READS.get().articles[wsKey] || {};
   const tz = kbZone();
   return articles.map((a) => {
+    if (a.kind === 'reference') return a;   // a living page has no "unread"
     const entry = entries[articleKey(a.path)];
     return { ...a, lastRead: readAt(entry), readState: readState(a, entry, tz) };
   });
 }
 
-// The checks every route that takes an article path makes: inside this workspace,
-// named article.md, where it really leads still inside, and a live article.
-async function articleFrom(wsKey, relPath) {
-  const ws = resolveWorkspace(wsKey);
+// The checks every route that takes a KB page's path makes: a .md file inside this workspace (not a task.md or the
+// Board), where it really leads still inside. The scan then decides whether it is a page.
+function kbPagePath(wsDir, relPath) {
   const clean = path.normalize(String(relPath || '')).replace(/^(\.\.(\/|\\|$))+/, '');
   const full = path.resolve(VAULT_DIR, clean);
-  if (!full.startsWith(ws.dir + path.sep) || path.basename(full) !== 'article.md') {
+  const base = path.basename(full).toLowerCase();
+  if (!full.startsWith(wsDir + path.sep) || !base.endsWith('.md') || base === 'task.md' || base === 'board.md') {
     throw new Error('Not an article file');
   }
-  realInWorkspace(full, ws.dir);
+  realInWorkspace(full, wsDir);
+  return full;
+}
+
+// The checks every route that takes an article path makes: inside this workspace, a page the scan knows
+// (an article.md or a reference page), where it really leads still inside.
+async function articleFrom(wsKey, relPath) {
+  const ws = resolveWorkspace(wsKey);
+  const full = kbPagePath(ws.dir, relPath);
   const articles = await scanKB(ws.dir);
   const article = articles.find((a) => a.path === relOf(full));
   if (!article) throw new Error('Article not found');
@@ -1915,6 +1988,7 @@ app.post('/api/kb/read', async (req, res) => {
   let found;
   try { found = await articleFrom(req.query.ws, (req.body || {}).path); }
   catch (err) { return res.status(400).json({ error: String(err.message || err) }); }
+  if (found.article.kind === 'reference') return res.status(400).json({ error: 'Reference pages are not tracked as read' });
   try {
     const { ws, article } = found;
     const key = articleKey(article.path);
@@ -2287,13 +2361,8 @@ async function renderPdf(html) {
 app.get('/api/kb/article.pdf', async (req, res) => {
   try {
     const ws = resolveWorkspace(req.query.ws);
-    const clean = path.normalize(req.query.path || '').replace(/^(\.\.(\/|\\|$))+/, '');
-    const full = path.resolve(VAULT_DIR, clean);
-    if (!full.startsWith(ws.dir + path.sep) || path.basename(full) !== 'article.md') {
-      throw new Error('Not an article file');
-    }
-    realInWorkspace(full, ws.dir);
-    const article = await loadArticleRaw(full);
+    const full = kbPagePath(ws.dir, req.query.path);
+    const article = path.basename(full) === 'article.md' ? await loadArticleRaw(full) : (await articleFrom(req.query.ws, req.query.path)).article;
     const html = await buildArticlePdfHtml(article, ws);
     if (req.query.format === 'html') return res.type('html').send(html);   // for tuning pdf.css
     const job = pdfQueue.then(() => renderPdf(html));
