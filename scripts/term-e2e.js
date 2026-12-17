@@ -2217,7 +2217,8 @@ SCEN.S9 = async () => {
   // The rail: one +, a new space.
   await ev(p, () => { if (document.querySelector('.tw-side').dataset.mode === 'side') document.querySelector('.tw-side-toggle').click(); });
   await sleep(300);
-  check('S9 the rail has one + and it is New space', (await ev(p, () => [...document.querySelectorAll('.tw-side .tw-side-new')].map((b) => b.title))).join() === 'New space');
+  const railPlus = await ev(p, () => [...document.querySelectorAll('.tw-side .tw-side-new')].map((b) => b.title));
+  check('S9 the rail has one + and it is New space', railPlus.length === 1 && /^New space\b/.test(railPlus[0]), railPlus);
   await shot(p, 's9-rail');
   await p.close();
 
@@ -2341,6 +2342,68 @@ SCEN.S17 = async () => {
   check('S17 the inbox path is typed at its prompt', (await screen(p, loose)).includes('/vault/_inbox/stray.txt'));
   await shot(p, 's17-inbox');
   await p.close();
+};
+
+// S18: spaces + starts the default agent in its new space, as agents + does (sidebar, rail and the phone sheet's
+// New space). With no default agent set it opens a plain terminal, and its tooltip says so.
+SCEN.S18 = async () => {
+  const ranAgent = (p, id) => waitFor(p, (i) => {
+    const b = TW.session(i).handle.term.buffer.active;
+    for (let y = 0; y < b.length; y++) { const l = b.getLine(y).translateToString(true); if (/\$ agent$/.test(l) || /agent: (command )?not found/.test(l)) return true; }
+    return false;
+  }, 8000, id);
+  const plus = (p) => ev(p, () => { const b = document.querySelector('.tw-side .tw-new-space'); b.click(); return b.title; });
+  const newId = async (p, before) => {
+    await waitFor(p, (b) => TW.sessions().some((s) => !b.includes(s.id)), 10000, before);
+    return p.evaluate((b) => (TW.sessions().find((s) => !b.includes(s.id)) || {}).id || null, before);
+  };
+
+  // No default agent: a plain terminal, and the tooltip says why.
+  let p = await page('/');
+  await dock(p);
+  let before = await p.evaluate(() => TW.sessions().map((s) => s.id));
+  const plainTip = await plus(p);
+  const plain = await newId(p, before);
+  check('S18 with no default agent, spaces + opens a new space', !!plain);
+  check('S18 …its tooltip says no default agent is set', plainTip === 'New space (no default agent set)', plainTip);
+  await sleep(2000);
+  check('S18 …and its terminal is a plain shell', !/\$ agent$|agent: (command )?not found/m.test(await screen(p, plain)));
+  await p.close();
+
+  // A default agent (Cursor: `agent`, not installed in the preview, so "not found" is the proof it ran).
+  check('S18 the default agent is Cursor', (await setDefaultAgent('cursor')) === 200);
+  p = await page('/');
+  await dock(p);
+  await waitFor(p, () => typeof ME !== 'undefined' && !!ME.agent && ME.agent.plainCommand === 'agent', 8000);
+  before = await p.evaluate(() => TW.sessions().map((s) => s.id));
+  const keysBefore = await p.evaluate(() => TW.spaces().map((s) => s.key));
+  const agentTip = await plus(p);
+  const withAgent = await newId(p, before);
+  check('S18 spaces + opens a new space', !!withAgent && (await p.evaluate((k) => TW.spaces().filter((s) => !k.includes(s.key)).length, keysBefore)) === 1);
+  check('S18 …its tooltip names the default agent', agentTip === 'New space with the default agent', agentTip);
+  check('S18 …and starts the default agent in it', await ranAgent(p, withAgent), await screen(p, withAgent));
+  await shot(p, 's18-space-agent');
+
+  // The rail's + does the same.
+  await ev(p, () => { if (document.querySelector('.tw-side').dataset.mode === 'side') document.querySelector('.tw-side-toggle').click(); });
+  await sleep(300);
+  before = await p.evaluate(() => TW.sessions().map((s) => s.id));
+  await plus(p);
+  const fromRail = await newId(p, before);
+  check('S18 the rail\'s + starts the default agent too', !!fromRail && await ranAgent(p, fromRail));
+  await p.close();
+
+  // Phone: the sheet's New space.
+  const ph = await page('/', { phone: true, noGL: true });
+  await dock(ph);
+  await waitFor(ph, () => typeof ME !== 'undefined' && !!ME.agent, 8000);
+  before = await ph.evaluate(() => TW.sessions().map((s) => s.id));
+  await ev(ph, () => TW.openPicker());
+  await sleep(500);
+  await ev(ph, () => document.querySelector('.tw-pick-new-space').click());
+  const fromSheet = await newId(ph, before);
+  check('S18 the phone sheet\'s New space starts the default agent', !!fromSheet && await ranAgent(ph, fromSheet));
+  await ph.close();
 };
 
 (async () => {

@@ -92,7 +92,8 @@ const createTermSide = (() => {
       put(headEl, 'head', !rail && last.brand ? 'Vault<span class="brand-os">OS</span>' : '');
       headEl.classList.toggle('brand', !rail && !!last.brand);
       let body = '';
-      const newSpace = '<button type="button" class="tw-new-space tw-side-new" title="New space" aria-label="New space">+</button>';
+      const spaceTip = last.agentReady ? 'New space with the default agent' : 'New space (no default agent set)';
+      const newSpace = `<button type="button" class="tw-new-space tw-side-new" title="${spaceTip}" aria-label="${spaceTip}">+</button>`;
       const agentTip = last.agentReady ? 'New agent in this space' : 'New terminal in this space (no default agent set)';
       const newAgent = `<button type="button" class="tw-new-agent tw-side-new" title="${agentTip}" aria-label="${agentTip}">+</button>`;
       if (rail) {

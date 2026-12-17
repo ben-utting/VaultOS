@@ -208,7 +208,7 @@ function createTermWorkspace(root, opts = {}) {
   const side = createTermSide(q('.tw-side'), {
     onSpace: (key) => openSpace(key),
     onAgent: (id) => goTo(id),
-    onNewSpace: () => newSpace(),
+    onNewSpace: () => newSpaceAgent(),
     onNewAgent: () => newAgent(),
     onMenu: (anchor) => openFootMenu(anchor),
     onAgentMenu: (id, at) => openRowMenu('agent', id, at),
@@ -220,7 +220,7 @@ function createTermWorkspace(root, opts = {}) {
   // splits are hidden by CSS and a summary + switch pair opens the sheet.
   const picker = createTermPicker({
     spaces: () => spaces(), rows: () => rows(),
-    goTo: (id) => goTo(id), onNewSpace: () => newSpace(), onNewAgent: () => newAgent(),
+    goTo: (id) => goTo(id), onNewSpace: () => newSpaceAgent(), onNewAgent: () => newAgent(),
     refocus: () => { const f = focused(); if (f) f.handle.focus(); },
   });
   const phoneMQ = window.matchMedia('(max-width: 700px)');
@@ -739,12 +739,15 @@ function createTermWorkspace(root, opts = {}) {
     heldChanged();
   }
 
-  // spaces +: a new space of its own, one plain terminal at the vault root, called "Space N".
+  // A new space of its own, one terminal at the vault root (running `run` if given), called "Space N".
   function newSpace({ run } = {}) {
     const space = twNewId().replace(/[^A-Za-z0-9]/g, '').slice(0, 8);
     const spaceName = TermTree.nextSpaceName(spaces().map((x) => x.name));
     return create({ cwd: '', space, spaceName, run });
   }
+  // spaces + (sidebar, rail, the phone sheet's New space): a new space with the default agent in it, as agents +
+  // does. No default agent set: a plain terminal. The space menu's New terminal here stays the plain-shell way.
+  function newSpaceAgent() { return newSpace({ run: agentCommand() || undefined }); }
   // agents +: the default agent in the active space (a plain terminal with no agent set). With no space here, a new one.
   function newAgent() {
     const run = agentCommand() || undefined;
