@@ -277,14 +277,14 @@ test('a trial is refused while that automation is running or queued', async (t) 
   assert.deepEqual(runs.map((x) => x.trigger), ['manual']);
 });
 
-test('over 20 cards: 20 processed, the rest not run', async (t) => {
+test('over 40 cards: 40 processed, the rest not run', async (t) => {
   const cards = {};
-  for (let i = 1; i <= 22; i++) cards[`${String(i).padStart(2, '0')}-x`] = ['in-progress'];
+  for (let i = 1; i <= 42; i++) cards[`${String(i).padStart(2, '0')}-x`] = ['in-progress'];
   const s = setup(t, { cards });
   const run = await runAndWait(s, await s.make());
-  assert.equal(run.cards.length, 22);
-  assert.equal(run.cards.filter((c) => c.state === 'noted').length, 20);
-  assert.deepEqual(run.cards.slice(20).map((c) => [c.state, c.reason]), [['not-run', 'over the 20-card limit'], ['not-run', 'over the 20-card limit']]);
+  assert.equal(run.cards.length, 42);
+  assert.equal(run.cards.filter((c) => c.state === 'noted').length, 40);
+  assert.deepEqual(run.cards.slice(40).map((c) => [c.state, c.reason]), [['not-run', 'over the 40-card limit'], ['not-run', 'over the 40-card limit']]);
 });
 
 test('no note: the card fails with the output tail and nothing is written', async (t) => {

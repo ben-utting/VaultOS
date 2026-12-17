@@ -34,7 +34,7 @@ You work through the `vaultos-automations` command. It only works in a VaultOS t
    - Only VaultOS creates cards: a Work agent proposes them in `vaultos-card` blocks and they land in the one folder `newCards` names (reference.md, "New cards").
    - No web in a run. Connectors are off unless the automation's `connectors` lists some: ids from `options`, read-only lookups, and only for agents that can use them. Changing `connectors` switches the automation off, like a prompt change.
    - No shell in a run, so a run's agent can't use `vaultos-calendar`. With `"reminders": true` it can propose one calendar reminder per card instead, and VaultOS adds it (reference.md, "Calendar reminders").
-   - At most 20 cards a run.
+   - At most 40 cards a run.
    - Cards are chosen by board, status and subtasks only. "Untouched for 30 days" has to live in the prompt, for example "if the card was updated this week, keep the note to one line".
    - Only the agents `options` lists at a level can run there. Work (editing files in the card folder) is the most limited.
 4. **Build what the person picks.** Ask before you create anything, and create three drafts at most in one go.

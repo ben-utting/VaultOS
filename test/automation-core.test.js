@@ -174,7 +174,7 @@ test('templates, level text and paragraphs carry the spec copy', () => {
   assert.equal(AC.LEVEL_TEXT.update, 'Can also move the card (never to Done).');
   assert.equal(AC.LEVEL_PARAGRAPHS.report, "You can read and search files. Don't try to change anything: VaultOS writes your note into the card.");
   assert.equal(AC.LEVEL_PARAGRAPHS.update, `${AC.LEVEL_PARAGRAPHS.report} You may propose a status change in a vaultos-update block.`);
-  assert.equal(AC.MAX_CARDS, 20);
+  assert.equal(AC.MAX_CARDS, 40);
   assert.equal(AC.STATUS_LABEL['in-progress'], 'In Progress');
 });
 

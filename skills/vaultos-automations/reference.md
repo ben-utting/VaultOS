@@ -119,7 +119,7 @@ context: who raised it, dates, ids             (up to 2,000)
 
 ## Limits
 
-- 20 cards a run (3 for a trial).
+- 40 cards a run (3 for a trial).
 - New cards: up to the automation's `max` (1 to 10) a run, 30 an hour across automations.
 - 10 drafts from agents that are still off. Delete some, or ask the person to switch them on, before making more.
 - 6 trials an hour.
