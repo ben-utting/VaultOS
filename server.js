@@ -2730,52 +2730,30 @@ app.get('/api/fs/download', async (req, res) => {
 // dot-named temp file (hidden from the tree) and are renamed into place, so a
 // half-finished upload never appears as the file. The container runs as
 // uid 1000, so files land owned by coder like any other vault file.
+// The streaming itself is lib/term-upload.js's receiveFile, shared with files dropped onto a terminal.
 const FS_UPLOAD_MAX = 500 * 1024 * 1024;
+const termUpload = () => require('./lib/term-upload');   // on first use, like the other lib/ modules here
+// Re-check after receiveFile's mkdir: a pre-existing symlinked sub-folder must not lead out.
+const uploadParentCheck = (parent) => safeVaultPath(relOf(parent));
+function uploadFail(req, res, err) {
+  if (res.headersSent) return;
+  if (err.status === 409 && err.exists) {
+    req.resume();
+    return res.status(409).json({ error: err.message, exists: true, path: relOf(err.target) });
+  }
+  if (err.status) return res.status(err.status).json({ error: err.message });
+  fsError(res, err);
+}
 app.post('/api/fs/upload', async (req, res) => {
-  let tmp = null;
   try {
     const dir = await safeVaultPath(req.query.dir);
     if (!(await fsp.stat(dir)).isDirectory()) throw new Error('Not a folder');
-    const segs = String(req.query.name || '').replace(/\\/g, '/').split('/').filter(Boolean);
-    if (!segs.length) throw new Error('Missing file name');
-    if (segs.some((s) => s === '..' || s.startsWith('.') || FS_SKIP.has(s) || /[\x00-\x1f]/.test(s) || s.length > 255)) {
-      throw new Error('File name not allowed');
-    }
-    const size = Number(req.get('content-length'));
-    if (!Number.isFinite(size)) throw new Error('Missing Content-Length');
-    if (size > FS_UPLOAD_MAX) { const e = new Error(`Too large (max ${FS_UPLOAD_MAX / 1024 / 1024} MB)`); e.status = 413; throw e; }
-    const target = path.resolve(dir, ...segs);
-    if (!target.startsWith(dir + path.sep)) throw new Error('Path outside folder');
-    const parent = path.dirname(target);
-    await fsp.mkdir(parent, { recursive: true });
-    // Re-check after mkdir: a pre-existing symlinked sub-folder must not lead out.
-    await safeVaultPath(relOf(parent));
-    const exists = await fsp.lstat(target).then((s) => s, () => null);
-    if (exists && !exists.isFile()) throw new Error('A folder with that name already exists');
-    if (exists && req.query.overwrite !== '1') {
-      req.resume();
-      return res.status(409).json({ error: 'File already exists', exists: true, path: relOf(target) });
-    }
-    tmp = path.join(parent, `.${path.basename(target)}.upload-${process.pid}-${Date.now()}`);
-    await new Promise((resolve, reject) => {
-      const out = fs.createWriteStream(tmp, { flags: 'wx' });
-      let got = 0;
-      req.on('data', (c) => { got += c.length; if (got > FS_UPLOAD_MAX) req.destroy(new Error('Too large')); });
-      req.on('aborted', () => reject(new Error('Upload aborted')));
-      req.on('error', reject);
-      out.on('error', reject);
-      out.on('finish', () => (got === size ? resolve() : reject(new Error('Upload incomplete'))));
-      req.pipe(out);
-    });
-    await fsp.rename(tmp, target);
-    tmp = null;
-    res.json({ ok: true, path: relOf(target), size, replaced: !!exists });
+    const { uploadSegs, receiveFile } = termUpload();
+    const segs = uploadSegs(req.query.name);
+    const got = await receiveFile(req, { dir, segs, max: FS_UPLOAD_MAX, overwrite: req.query.overwrite === '1', checkParent: uploadParentCheck });
+    res.json({ ok: true, path: relOf(got.target), size: got.size, replaced: got.replaced });
   } catch (err) {
-    if (tmp) fsp.unlink(tmp).catch(() => {});
-    if (!res.headersSent) {
-      if (err.status) res.status(err.status).json({ error: err.message });
-      else fsError(res, err);
-    }
+    uploadFail(req, res, err);
   }
 });
 
@@ -3682,6 +3660,46 @@ function mountTerminal(server) {
       });
     }
     res.json({ sessions, now: Date.now() });   // now: the page reads agent ages on the server's clock
+  });
+
+  // Files dragged onto a terminal, or a screenshot pasted into it (public/termdrop.js). The server picks the
+  // folder from the terminal it holds, never from the page: the card's data/ for a file, its screenshots/ for a
+  // pasted image, or _inbox/ at the vault root for a terminal on no card (lib/term-upload.js's dropFolder). A
+  // card that /done moved is followed; one that's gone counts as no card. The answer carries the absolute path,
+  // which the page types at the prompt for the agent. Same rules and cap as the Files upload, except a taken
+  // name is never replaced: the new file gets "name (2).ext".
+  async function termDropFolder(t, kind) {
+    let task = '';
+    if (t.task) {
+      try {
+        const info = await termMeta().taskInfo(t.task);
+        if (!info.missing) { task = info.task; if (info.task !== t.task) t.task = info.task; }
+      } catch { /* unreadable: no card */ }
+    }
+    return termUpload().dropFolder({ task, kind });
+  }
+  app.get('/api/term/drop-target', async (req, res) => {
+    if (!(req.session && req.session.authed)) return res.status(401).json({ error: 'Unauthorized' });
+    const t = TERMS.get(String(req.query.id || ''));
+    if (!t) return res.status(404).json({ error: 'No such terminal' });
+    res.json({ file: await termDropFolder(t, 'file'), screenshot: await termDropFolder(t, 'screenshot') });
+  });
+  app.post('/api/term/upload', async (req, res) => {
+    if (!(req.session && req.session.authed)) return res.status(401).json({ error: 'Unauthorized' });
+    try {
+      const t = TERMS.get(String(req.query.id || ''));
+      if (!t) return res.status(404).json({ error: 'No such terminal' });
+      const { uploadSegs, receiveFile } = termUpload();
+      const segs = uploadSegs(req.query.name, { folders: false });   // before any folder is made
+      const rel = await termDropFolder(t, req.query.kind === 'screenshot' ? 'screenshot' : 'file');
+      const dir = path.join(VAULT_DIR, ...rel.split('/'));
+      await fsp.mkdir(dir, { recursive: true });
+      await safeVaultPath(rel);   // realpath still inside the vault: a symlinked data/ can't lead out
+      const got = await receiveFile(req, { dir, segs, max: FS_UPLOAD_MAX, unique: true, checkParent: uploadParentCheck });
+      res.json({ ok: true, path: relOf(got.target), abs: got.target, folder: rel, renamed: got.renamed, size: got.size });
+    } catch (err) {
+      uploadFail(req, res, err);
+    }
   });
   console.log('terminal enabled on /api/term');
 }

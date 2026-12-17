@@ -2386,6 +2386,20 @@ html[data-font="dyslexic"] .fx-md { font-family: var(--read-font); letter-spacin
 }
 .term-note .linklike { font-size: var(--t-sm); }
 
+/* Files dragged over a terminal (termdrop.js): where they'll be saved. Over the pane, never in the way of
+   the drop itself (pointer-events: none), so the pane still gets dragover and drop. */
+.term-drop {
+  position: fixed; z-index: 9998; pointer-events: none; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  border: 2px dashed var(--accent); border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+}
+.term-drop[hidden] { display: none; }
+.term-drop-label {
+  max-width: 90%; padding: 8px 14px; border-radius: 6px; text-align: center; overflow-wrap: anywhere;
+  background: var(--panel); color: var(--text); font-size: var(--t-sm); box-shadow: var(--shadow-3);
+}
+
 /* Pop-out window */
 body.term-popout { height: 100dvh; display: flex; flex-direction: column; margin: 0; overflow: hidden; }
 body.term-popout .term-host { position: relative; }

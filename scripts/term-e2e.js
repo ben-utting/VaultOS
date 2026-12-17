@@ -2235,6 +2235,114 @@ SCEN.S9 = async () => {
   await ph.close();
 };
 
+// S17: files dragged onto a terminal, and a screenshot pasted into one (public/termdrop.js, POST /api/term/upload).
+// A terminal on a card saves to the card's data/ (files) and screenshots/ (pasted images); one on no card to
+// _inbox/. The saved path is typed at the prompt, single-quoted when it has spaces. A paste with text still
+// pastes the text. The drag and the paste are synthetic events carrying a real DataTransfer.
+SCEN.S17 = async () => {
+  const JOB = 'Personal/1. apps/01-api-refactor';
+  const VAULT = path.join(PREVIEW, 'vault');
+  const onDisk = (rel) => { try { return fs.readFileSync(path.join(VAULT, ...rel.split('/')), 'utf8'); } catch { return null; } };
+  const p = await page('/');
+  await bare(p);
+  const id = await openTerm(p, { cwd: JOB });
+  await sleep(1500);   // the shell's first prompt
+  const host = (i) => `.tw-pane[data-id="${i}"] .term-host`;
+  check('S17 the card terminal has a pane', !!(await ev(p, (s) => !!document.querySelector(s), host(id))) === true);
+
+  // Hovering with files shows where they'll go.
+  await ev(p, (s) => {
+    const el = document.querySelector(s);
+    const dt = new DataTransfer();
+    dt.items.add(new File(['x'], 'x.txt', { type: 'text/plain' }));
+    el.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    el.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, host(id));
+  await waitFor(p, () => /data$/.test((document.querySelector('.term-drop-label') || {}).textContent || ''), 3000);
+  const hintText = await ev(p, () => document.querySelector('.term-drop-label').textContent);
+  check('S17 the drop hint names the card\'s data/ folder', hintText === `Drop to save to ${JOB}/data`, hintText);
+  await shot(p, 's17-hint');
+
+  // Drop two files, one with a space in its name.
+  const dropOn = (s, files) => ev(p, (sel, fs2) => {
+    const el = document.querySelector(sel).querySelector('.xterm-screen') || document.querySelector(sel);
+    const dt = new DataTransfer();
+    for (const f of fs2) dt.items.add(new File([f.body], f.name, { type: f.type || 'text/plain' }));
+    el.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  }, s, files);
+  await dropOn(host(id), [{ name: 'notes.txt', body: 'hello' }, { name: 'run log.txt', body: 'log' }]);
+  const absNotes = `/vault/${JOB}/data/notes.txt`;
+  const absLog = `'/vault/${JOB}/data/run log.txt'`;
+  const typed = await waitFor(p, (i, a, b) => {
+    const buf = TW.session(i).handle.term.buffer.active;
+    let t = '';
+    for (let y = 0; y < buf.length; y++) t += buf.getLine(y).translateToString(true);
+    return t.includes(a) && t.includes(b);
+  }, 8000, id, absNotes, absLog);
+  check('S17 a drop saves the files to the card\'s data/', onDisk(`${JOB}/data/notes.txt`) === 'hello' && onDisk(`${JOB}/data/run log.txt`) === 'log');
+  check('S17 the saved paths are typed at the prompt, quoted when they have spaces', typed, (await screen(p, id)).split('\n').filter(Boolean).slice(-3));
+  check('S17 the hint is gone after the drop', await ev(p, () => !document.querySelector('.term-drop') || document.querySelector('.term-drop').hidden) === true);
+  await shot(p, 's17-dropped');
+  await typeIn(p, id, '\x15');   // Ctrl+U: clear the line
+
+  // The same name again gets a number.
+  await dropOn(host(id), [{ name: 'notes.txt', body: 'second' }]);
+  await waitFor(p, () => false, 1500);
+  check('S17 a taken name gets (2) and the first file is kept', onDisk(`${JOB}/data/notes.txt`) === 'hello' && onDisk(`${JOB}/data/notes (2).txt`) === 'second');
+  await typeIn(p, id, '\x15');
+
+  // Ctrl+V of a bare image (a snip): screenshots/, named by the time.
+  const pasteOn = (s, o) => ev(p, (sel, x) => {
+    const ta = document.querySelector(sel).querySelector('textarea');
+    const dt = new DataTransfer();
+    if (x.text) dt.setData('text/plain', x.text);
+    if (x.png) dt.items.add(new File([Uint8Array.from(atob(x.png), (c) => c.charCodeAt(0))], 'image.png', { type: 'image/png' }));
+    ta.focus();
+    ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  }, s, o);
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  await pasteOn(host(id), { png: PNG });
+  await waitFor(p, () => false, 2000);
+  const shots = fs.readdirSync(path.join(VAULT, ...JOB.split('/'), 'screenshots')).filter((f) => /^screenshot-\d{4}-\d\d-\d\d-\d{6}\.png$/.test(f));
+  check('S17 a pasted screenshot lands in the card\'s screenshots/', shots.length === 1, shots);
+  const scr = await screen(p, id);
+  check('S17 the screenshot path is typed at the prompt', shots.length === 1 && scr.replace(/\n/g, '').includes(`${JOB}/screenshots/${shots[0]}`), scr.split('\n').filter(Boolean).slice(-2));
+  await typeIn(p, id, '\x15');
+
+  // Ctrl+V with text (and a picture riding along, as Excel does): the text pastes, nothing is saved.
+  await pasteOn(host(id), { text: 'echo pasted-text-ok', png: PNG });
+  await waitFor(p, () => false, 1200);
+  check('S17 a paste with text pastes the text', (await screen(p, id)).includes('echo pasted-text-ok'));
+  check('S17 …and saves nothing', fs.readdirSync(path.join(VAULT, ...JOB.split('/'), 'screenshots')).length === 1);
+  await typeIn(p, id, '\x15');
+
+  // A folder in the drop: the files go, the folder is turned down with a note.
+  const folderNote = await ev(p, (sel) => {
+    const el = document.querySelector(sel);
+    const a = new File(['a'], 'loose.txt', { type: 'text/plain' });
+    const items = [
+      { kind: 'file', getAsFile: () => a, webkitGetAsEntry: () => ({ isDirectory: false, name: 'loose.txt' }) },
+      { kind: 'file', getAsFile: () => null, webkitGetAsEntry: () => ({ isDirectory: true, name: 'Photos' }) },
+    ];
+    const e = new DragEvent('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(e, 'dataTransfer', { value: { types: ['Files'], items, files: [a] } });
+    el.dispatchEvent(e);
+    return new Promise((r) => setTimeout(() => r(el._copyFlash ? el._copyFlash.textContent : ''), 1500));
+  }, host(id));
+  check('S17 a dropped folder is turned down, its sibling file saved', onDisk(`${JOB}/data/loose.txt`) === 'a', folderNote);
+  await typeIn(p, id, '\x15');
+
+  // A terminal on no card: _inbox/ at the vault root.
+  const loose = await openTerm(p, { cwd: 'Code' });
+  await sleep(1500);
+  await dropOn(host(loose), [{ name: 'stray.txt', body: 'inbox' }]);
+  await waitFor(p, () => false, 1500);
+  check('S17 a terminal on no card saves to _inbox/', onDisk('_inbox/stray.txt') === 'inbox');
+  check('S17 the inbox path is typed at its prompt', (await screen(p, loose)).includes('/vault/_inbox/stray.txt'));
+  await shot(p, 's17-inbox');
+  await p.close();
+};
+
 (async () => {
   if (!NAMES.length) { console.error('usage: node scripts/term-e2e.js [base-url] [--phone] [--theme=dark|sepia] S0 [S1 …]'); process.exit(2); }
   for (const n of NAMES) if (!SCEN[n]) { console.error('unknown scenario: ' + n); process.exit(2); }

@@ -123,7 +123,8 @@ function termCopy(text, pane, src) {
     return !!how;
   });
 }
-function copyFlash(pane, msg, bad) {
+// ms: how long it stays (default 1.2s, 3s when bad); the next flash on the same pane replaces it.
+function copyFlash(pane, msg, bad, ms) {
   const doc = pane.ownerDocument;
   let el = pane._copyFlash;
   if (!el) {
@@ -140,7 +141,7 @@ function copyFlash(pane, msg, bad) {
   el.style.left = 'auto';
   el.style.opacity = '1';
   clearTimeout(el._t);
-  el._t = setTimeout(() => { el.style.opacity = '0'; }, bad ? 3000 : 1200);
+  el._t = setTimeout(() => { el.style.opacity = '0'; }, ms || (bad ? 3000 : 1200));
 }
 // Claude Code hard-wraps its own output at the terminal width and indents
 // code blocks, so a raw selection of a long command comes out as several
@@ -517,10 +518,18 @@ function createTerminal(container, opts = {}) {
     } catch { /* malformed payload */ }
     return true;
   });
+  // Files dragged onto the pane, or a screenshot pasted into it, are saved to the card's folder and their
+  // paths typed at the prompt (public/termdrop.js). Ctrl+V with an image works over plain HTTP too.
+  const drop = window.TermDrop && opts.id ? TermDrop.attach(container, {
+    id: opts.id,
+    paste: (text) => { term.paste(text); term.focus(); },
+    flash: (msg, bad, ms) => copyFlash(container, msg, bad, ms),
+  }) : null;
   if (navigator.clipboard && navigator.clipboard.readText && window.isSecureContext) {
     container.addEventListener('contextmenu', (e) => {
       e.preventDefault();
-      navigator.clipboard.readText().then((text) => {
+      const read = drop ? drop.contextPaste() : navigator.clipboard.readText().then((text) => ({ text }));
+      read.then(({ text }) => {
         if (text) { term.paste(text); term.focus(); }
       }).catch(() => { /* permission refused: nothing to paste */ });
     });
