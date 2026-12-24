@@ -1,0 +1,990 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <title>VaultOS</title>
+  <!-- use-credentials: Chromium fetches a manifest without cookies by default, so behind
+       Cloudflare Access it got the Access login redirect and Edge offered no install. -->
+  <link rel="manifest" href="manifest.json" crossorigin="use-credentials">
+  <meta name="theme-color" content="#0b0d12">
+  <link rel="icon" href="favicon.ico" sizes="32x32">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="preload" href="/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/space-grotesk-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <!-- Behind Cloudflare Access every file is gated, styles.css included. On a home-screen
+       launch the page can arrive while the stylesheet got Access's login redirect instead
+       (HTML, so the browser drops it), and VaultOS shows unstyled until relaunched. This does
+       the relaunch: if styles.css didn't apply, reload once. At most one try a minute, so if
+       Access really wants a sign-in the reload lands on its login rather than looping. -->
+  <script>
+    addEventListener('load', function () {
+      if (getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()) return;
+      var KEY = 'vaultboard.cssRetry';
+      try {
+        if (Date.now() - (+sessionStorage.getItem(KEY) || 0) < 60000) return;
+        sessionStorage.setItem(KEY, String(Date.now()));
+      } catch (e) { return; } // no storage, no loop guard: don't risk reloading forever
+      location.reload();
+    });
+  </script>
+</head>
+<body>
+
+  <div id="login" class="login hidden">
+    <form id="login-form" class="login-card">
+      <h1>Vault<span class="login-brand-os">OS</span></h1>
+      <input type="password" id="password" placeholder="Password" autocomplete="current-password" required autofocus>
+      <button type="submit">Sign in</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </div>
+
+  <div id="app" class="hidden">
+    <!-- The sidebar (sidebar.js, spec 2026-11-19): the modes, the running agents, Recent (recent.js: other workspaces too),
+         Settings and, with Calendar on, the reminders bell. Search is a row in it when Settings → Appearance says so. 232px, or a 64px icon rail (Ctrl+B, remembered per device). Not shown at
+         ≤700px, where the tab bar and its More sheet take over. -->
+    <aside id="sidebar" class="sidebar" aria-label="VaultOS">
+      <div class="nv-find">
+        <button type="button" id="search-btn" class="ghost" aria-label="Search (Ctrl+F)" aria-haspopup="dialog"><svg class="icon sb-lens" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><clipPath id="sb-lens-clip"><circle cx="11" cy="11" r="6"/></clipPath><linearGradient id="sb-glint-grad" class="sb-glint-grad" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-opacity="0"/><stop offset=".5" stop-opacity="1"/><stop offset="1" stop-opacity="0"/></linearGradient></defs><g clip-path="url(#sb-lens-clip)"><g transform="rotate(30 11 11)"><rect class="sb-glint" x="0" y="0" width="6" height="22" fill="url(#sb-glint-grad)" stroke="none"/></g></g><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span class="nv-lbl">Search</span><span class="nv-kbd kbd" id="search-kbd">Ctrl F</span></button>
+        <button type="button" id="capture-btn" class="ghost hidden" aria-label="New thought" aria-haspopup="dialog" aria-controls="cp-box"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span class="nv-lbl">New thought</span><span class="nv-kbd kbd" id="capture-kbd">Ctrl J</span></button>
+      </div>
+      <!-- Three groups: your day, your vault, your agents. A group with nothing switched on takes no room. -->
+      <nav class="modes" aria-label="Main">
+        <div class="nv-group">
+          <button id="mode-today" class="mode active" data-mode="today"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><span class="nv-lbl">Today</span><span class="nv-n"></span></button>
+          <button id="mode-board" class="mode" data-mode="board"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 7v7M12 7v4M16 7v9"/></svg><span class="nv-lbl">Board</span><span class="nv-n"></span></button>
+          <button id="mode-calendar" class="mode hidden" data-mode="calendar"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span class="nv-lbl">Calendar</span><span class="nv-n"></span></button>
+        </div>
+        <div class="nv-group">
+          <button id="mode-files" class="mode" data-mode="files"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span class="nv-lbl">Files</span><span class="nv-n"></span></button>
+          <button id="mode-kb" class="mode" data-mode="kb"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><span class="nv-lbl">Knowledge Base</span><span class="nv-n"></span></button>
+          <button id="mode-notes" class="mode hidden" data-mode="notes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4M2 10h4M2 14h4M2 18h4"/><path d="M18.4 2.6a2.17 2.17 0 0 1 3 3L16 11l-4 1 1-4Z"/></svg><span class="nv-lbl">Notes</span><span class="nv-n"></span></button>
+          <button id="mode-learn" class="mode hidden" data-mode="learn"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg><span class="nv-lbl">Learn</span><span class="nv-n"></span></button>
+        </div>
+        <div class="nv-group">
+          <button id="mode-automations" class="mode hidden" data-mode="automations"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span class="nv-lbl">Automations</span><span class="nv-n"></span><span class="mode-dot hidden" aria-hidden="true"></span></button>
+          <button id="termbtn" class="ghost" aria-label="Terminals" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span class="nv-lbl">Terminals</span></button>
+          <!-- The running agents (sidebar.js setAgents, from workbench.js); a click goes to that terminal. -->
+          <div id="nv-agents" class="nv-agents hidden" role="group" aria-label="Running agents"></div>
+        </div>
+        <!-- The cards, articles and files opened last (recent.js), in whatever room is left. -->
+        <div id="nv-recent" class="nv-recent hidden" role="group" aria-labelledby="nv-rc-h"><div id="nv-rc-h" class="nv-rc-h">Recent</div><div class="nv-rc-list"></div></div>
+      </nav>
+      <div class="nv-foot">
+        <button id="setbtn" class="ghost" aria-label="Settings" aria-haspopup="dialog" aria-controls="setsheet"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span class="setbtn-lbl nv-lbl">Settings</span><span id="set-dot" class="set-dot hidden" aria-hidden="true"></span></button>
+        <!-- The calendar's Due bell (calendar-due.js): here while Calendar is on; the badge is the number due. -->
+        <button type="button" id="cal-bell" class="ghost cal-bell hidden" aria-label="Reminders: none due" aria-haspopup="dialog" aria-expanded="false" aria-controls="cal-due" data-tip="Reminders"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="cal-bell-n hidden" aria-hidden="true"></span></button>
+        <button type="button" id="sb-toggle" class="ghost nv-toggle" aria-controls="sidebar" aria-expanded="true" aria-label="Hide sidebar" data-tip="Hide sidebar · Ctrl+B"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path class="nv-tog-arrow" d="M16 15l-3-3 3-3"/></svg></button>
+      </div>
+    </aside>
+    <!-- The top row: takes no room until it has something to act on. The page's name and count are for screen readers. -->
+    <header>
+      <h1 id="mode-title" class="mode-title">Today</h1>
+      <span id="count" class="count"></span>
+      <span id="search-chip" class="search-chip hidden"><button type="button" class="sc-text" title="Search for this again"></button><button type="button" class="sc-x" aria-label="Clear filter">×</button></span>
+      <!-- Calendar's own controls (calendar.js), which keep the row on screen while it is showing; two rows on a phone. -->
+      <div class="cal-bar">
+        <h2 id="cal-title" class="cal-title" aria-live="polite"></h2>
+        <div class="cal-nav">
+          <button type="button" id="cal-prev" class="ghost cal-arrow" aria-label="Earlier"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+          <button type="button" id="cal-today" class="ghost">Today</button>
+          <button type="button" id="cal-next" class="ghost cal-arrow" aria-label="Later"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></button>
+        </div>
+        <div id="cal-views" class="cal-views" role="tablist" aria-label="Calendar view">
+          <button type="button" role="tab" data-v="agenda" aria-selected="true">Agenda</button>
+          <button type="button" role="tab" data-v="week" aria-selected="false">Week</button>
+          <button type="button" role="tab" data-v="month" aria-selected="false">Month</button>
+        </div>
+        <button type="button" id="cal-new" class="su-btn primary" aria-label="New entry"><span aria-hidden="true">+</span><span class="cal-new-t"> New</span></button>
+      </div>
+      <div class="spacer"></div>
+      <!-- The Pomodoro's time left and target, in every mode while a session runs or is paused (today.js). -->
+      <button type="button" id="today-chip" class="today-chip hidden"><span class="tc-time"></span><span class="tc-what"> · <span class="tc-label"></span></span></button>
+      <!-- Appears only when something is narrowing the board: the one way out of every filter at once. -->
+      <button id="clear-filters" class="clear-filters hidden" type="button" title="Show every task again" aria-label="Clear all filters">Clear<span class="cf-more"> all filters</span></button>
+    </header>
+    <!-- The chip's menu sits outside the header: the header is its own stacking context (z-index 20), which would
+         put the menu under the task drawer's scrim. app.js fills it and places it under the chip. -->
+    <div id="ws-menu" class="ws-menu hidden" role="menu" aria-label="Workspace"></div>
+    <!-- The Due panel and the reminder toasts (calendar-due.js), outside the header for the same stacking reason. A popover
+         beside the bell at the sidebar's foot on a desktop, a bottom sheet on a phone. -->
+    <div id="cal-due-scrim" class="scrim cal-due-scrim hidden"></div>
+    <div id="cal-due" class="cal-due hidden" role="dialog" aria-labelledby="cal-due-h">
+      <div class="cal-due-head">
+        <h2 id="cal-due-h">Due</h2>
+        <button type="button" id="cal-due-cal" class="cal-link">Calendar</button>
+        <button type="button" id="cal-chime" class="ghost cal-chime" aria-pressed="true" aria-label="Chime on for this device" title="Chime on for this device"><span id="cal-chime-on"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg></span><span id="cal-chime-off" class="hidden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></svg></span></button>
+        <button type="button" id="cal-due-close" class="ghost" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <p id="cal-due-err" class="cal-banner hidden" role="alert"></p>
+      <ul id="cal-due-list" class="cal-due-list"></ul>
+      <p id="cal-due-empty" class="cal-due-empty hidden">Nothing due. You're clear.</p>
+    </div>
+    <div id="cal-toasts" class="cal-toasts" aria-live="polite"></div>
+
+    <!-- Settings sheet: one screen for everything the header used to carry as
+         separate popovers (which could stack on top of each other). Sections
+         reuse the old popovers' ids, so their render code is unchanged. -->
+    <!-- Settings: a full-height page beside the sidebar (the whole screen on a phone, where the section list comes
+         first and a section opens on its own with a back button). Sections are grouped by where a setting is saved:
+         this browser, this VaultOS for everyone who uses it, and the agents. Ids from the
+         old popovers are kept, so their render code is unchanged. -->
+    <section class="setpage hidden" id="setsheet" aria-labelledby="ss-title" data-view="index">
+      <!-- The phone's top bar. On a computer the list's own Back button (#ss-done) does its job. -->
+      <div class="ss-head">
+        <button type="button" class="ss-back" id="ss-back" aria-label="All settings"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
+        <h2 id="ss-title">Settings</h2>
+        <button type="button" class="ss-close" id="ss-close" aria-label="Close settings"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+      </div>
+      <div class="ss-body">
+        <nav class="ss-nav" id="ss-nav" aria-label="Settings sections">
+          <div class="ss-top">
+            <button type="button" class="ss-done" id="ss-done"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span class="ss-nl">Back to <span id="ss-from">the board</span></span></button>
+            <label class="ss-find"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" id="ss-find" placeholder="Find a setting" aria-label="Find a setting" autocomplete="off" spellcheck="false" aria-controls="ss-found"></label>
+          </div>
+          <div class="ss-found hidden" id="ss-found" aria-live="polite"></div>
+          <div class="ss-group"><h3 class="ss-gh">This browser</h3>
+            <button type="button" data-sec="look"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.83-.44-1.12-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z"/></svg><span class="ss-nl">Appearance</span></button>
+            <button type="button" data-sec="terms" id="ssn-terms"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span class="ss-nl">Terminals and sounds</span></button>
+            <button type="button" data-sec="cols" id="ssn-cols"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M8 7v7M12 7v4M16 7v9"/></svg><span class="ss-nl">Board</span><span class="ss-dot hidden" id="filter-badge"><span class="su-sr">Folders are filtered</span></span></button>
+            <button type="button" data-sec="keys"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/></svg><span class="ss-nl">Shortcuts</span></button>
+          </div>
+          <div class="ss-group"><h3 class="ss-gh">This VaultOS</h3>
+            <button type="button" data-sec="ws"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 12.5-9.17 4.16a2 2 0 0 1-1.66 0L2 12.5"/><path d="m22 17.5-9.17 4.16a2 2 0 0 1-1.66 0L2 17.5"/></svg><span class="ss-nl">Workspaces</span></button>
+            <button type="button" data-sec="features"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="12" x="2" y="6" rx="6"/><circle cx="16" cy="12" r="2"/></svg><span class="ss-nl">Features</span></button>
+            <button type="button" data-sec="password"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span class="ss-nl">Password</span></button>
+          </div>
+          <div class="ss-group"><h3 class="ss-gh">Agents</h3>
+            <button type="button" data-sec="agent"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/></svg><span class="ss-nl">Default agent</span></button>
+            <button type="button" data-sec="connectors" id="ssn-connectors"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg><span class="ss-nl">Connectors</span><span class="ss-dot hidden" id="cx-dot"><span class="su-sr">One needs you to sign in again</span></span></button>
+            <button type="button" data-sec="skills"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg><span class="ss-nl">Skills</span></button>
+          </div>
+          <button type="button" id="logout-sheet" class="ss-signout"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span class="ss-nl">Sign out</span></button>
+          <!-- Last on purpose: it sits where the sidebar's Settings button was, so a double click there reloads instead of signing out. -->
+          <button type="button" id="refresh" class="ss-refresh" title="Loads VaultOS again, with any update to it. The board keeps itself up to date."><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span class="ss-nl">Reload VaultOS</span></button>
+        </nav>
+        <div class="ss-main">
+        <div class="ss-panes" id="ss-panes">
+          <section class="ss-pane" data-sec="look" data-find="dark light sepia theme colour color font dyslexic text size zoom sidebar search">
+      <div class="ss-ph"><h3>Appearance</h3><p class="ss-scope">Only this browser.</p></div>
+      <h4 class="ss-bh" id="lb-theme">Theme</h4>
+      <div class="ss-themes" id="segTheme" role="group" aria-labelledby="lb-theme">
+        <button type="button" class="ss-theme" data-v="dark"><span class="ss-mini" data-v="dark" aria-hidden="true"><span class="ss-mini-s"><i></i><i></i><i></i><i></i><i></i></span><span class="ss-mini-c"><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="ss-theme-n">Dark</span></button>
+        <button type="button" class="ss-theme" data-v="light"><span class="ss-mini" data-v="light" aria-hidden="true"><span class="ss-mini-s"><i></i><i></i><i></i><i></i><i></i></span><span class="ss-mini-c"><i></i><i></i><i></i><i></i><i></i><i></i></span></span><span class="ss-theme-n">Light</span></button>
+      </div>
+      <h4 class="ss-bh">Reading <small>Articles and task notes</small></h4>
+      <div class="ss-box">
+      <div class="su-row ss-wrap">
+        <div class="su-row-t"><span class="su-label" id="lb-font">Reading font</span></div>
+        <div class="seg" id="segFont" role="group" aria-labelledby="lb-font">
+          <button type="button" data-v="system">Standard</button>
+          <button type="button" data-v="dyslexic">OpenDyslexic</button>
+        </div>
+      </div>
+      <div class="su-row">
+        <div class="su-row-t"><span class="su-label" id="lb-size">Text size</span></div>
+        <div class="stepper" role="group" aria-labelledby="lb-size">
+          <button type="button" id="fsDown" aria-label="Smaller text">A−</button>
+          <span class="val" id="fsVal">100%</span>
+          <button type="button" id="fsUp" aria-label="Larger text">A+</button>
+        </div>
+      </div>
+      <div class="ss-sample"><span class="su-hint">How it will look</span><p>Move the DNS records on Tuesday evening, then check the old server is quiet before you switch it off.</p></div>
+      </div>
+      <h4 class="ss-bh ss-wide">Sidebar</h4>
+      <div class="ss-box ss-wide">
+      <div class="su-row">
+        <div class="su-row-t"><label class="su-label" for="side-search">Show Search</label>
+          <p class="su-hint" id="side-search-d">Off, <kbd class="kbd" data-key="find">Ctrl F</kbd> still opens it.</p></div>
+        <input type="checkbox" class="su-switch" id="side-search" role="switch" aria-describedby="side-search-d">
+      </div>
+      </div>
+          </section>
+          <section class="ss-pane" data-sec="terms" data-find="window dock chime mute">
+      <div class="ss-ph"><h3>Terminals and sounds</h3><p class="ss-scope">Only this browser.</p></div>
+      <!-- Where a terminal button opens a shell. Hidden on a phone, where a second window is just another tab. -->
+      <div class="ss-box">
+      <div class="su-row ss-wrap" id="term-where-row">
+        <div class="su-row-t"><span class="su-label" id="lb-where">Terminals open in</span>
+          <p class="su-hint">A window of its own, or a dock along the bottom of this page.</p></div>
+        <div class="seg" id="segTermWhere" role="group" aria-labelledby="lb-where">
+          <button type="button" data-v="window">Window</button>
+          <button type="button" data-v="dock">Dock</button>
+        </div>
+      </div>
+      <div class="su-row" id="term-sound-row">
+        <div class="su-row-t"><label class="su-label" for="term-sound">Agent sound</label>
+          <p class="su-hint" id="term-sound-d">A chime when an agent in a terminal finishes or needs you.</p></div>
+        <input type="checkbox" class="su-switch" id="term-sound" role="switch" aria-describedby="term-sound-d">
+      </div>
+      <div class="su-row" id="today-sound-row">
+        <div class="su-row-t"><label class="su-label" for="today-sound">Focus timer sound</label>
+          <p class="su-hint" id="today-sound-d">A chime on Today when a focus session ends.</p></div>
+        <input type="checkbox" class="su-switch" id="today-sound" role="switch" aria-describedby="today-sound-d">
+      </div>
+      </div>
+          </section>
+          <section class="ss-pane" data-sec="cols" data-find="columns done hidden subtasks folders filter">
+      <div class="ss-ph"><h3>Board</h3><p class="ss-scope">What the board shows in this browser. Each workspace keeps its own choices.</p></div>
+      <h4 class="ss-bh">Columns</h4>
+      <div class="ss-box">
+      <div id="cols-list" class="ss-cols"></div>
+      <div class="su-row">
+        <div class="su-row-t"><label class="su-label" for="hide-done">Hide Done</label>
+          <p class="su-hint" id="hide-done-d">Finished cards stay in their files; only the column is hidden.</p></div>
+        <input type="checkbox" class="su-switch" id="hide-done" role="switch" aria-describedby="hide-done-d">
+      </div>
+      <div class="su-row" id="subtasks-row">
+        <div class="su-row-t"><label class="su-label" for="fold-subtasks">Fold subtasks into their parent</label>
+          <p class="su-hint" id="subtasks-d">The parent card keeps a subtasks chip; select it to bring them back.</p></div>
+        <input type="checkbox" class="su-switch" id="fold-subtasks" role="switch" aria-describedby="subtasks-d">
+      </div>
+      <div class="su-row" id="fold-status-row">
+        <div class="su-row-t"><label class="su-label" for="fold-status">Show subtask statuses on the parent card</label>
+          <p class="su-hint" id="fold-status-d">A line under the subtasks chip, like ● 1 Review · ● 1 Scheduled. Off, the chip alone says they're there.</p></div>
+        <input type="checkbox" class="su-switch" id="fold-status" role="switch" aria-describedby="fold-status-d">
+      </div>
+      </div>
+      <h4 class="ss-bh">Folders <small><span id="folders-note"></span></small></h4>
+      <div class="ss-box ss-folders">
+      <input type="search" id="filter-search" placeholder="Search folders…">
+      <div class="filter-actions">
+        <button id="filter-all" class="linklike">Select all</button>
+        <button id="filter-none" class="linklike">Clear</button>
+      </div>
+      <div id="filter-list" class="filter-list"></div>
+      </div>
+          </section>
+          <section class="ss-pane" data-sec="keys" data-find="keyboard keys right-click menu">
+      <div class="ss-ph"><h3>Shortcuts</h3><p class="ss-scope">The same in every browser.</p></div>
+      <div class="ss-box">
+      <dl class="ss-keys-list">
+        <div class="ss-key"><dt>Search</dt><dd><kbd class="kbd" data-key="find">Ctrl F</kbd> or <kbd class="kbd" data-key="k">Ctrl K</kbd></dd></div>
+        <div class="ss-key"><dt>Find in an open file</dt><dd><kbd class="kbd" data-key="find">Ctrl F</kbd></dd></div>
+        <div class="ss-key" id="capture-keys-row"><dt>New thought</dt><dd><kbd class="kbd" data-key="j">Ctrl J</kbd></dd></div>
+        <div class="ss-key"><dt>Show or hide the sidebar</dt><dd><kbd class="kbd" data-key="b">Ctrl B</kbd></dd></div>
+        <div class="ss-key"><dt>More for a card, an article, a file, an agent or the board</dt><dd><kbd class="kbd">Right-click</kbd></dd></div>
+        <div class="ss-key"><dt>Close a panel or this page</dt><dd><kbd class="kbd">Esc</kbd></dd></div>
+      </dl>
+      </div>
+          </section>
+          <!-- Workspaces: every one of them, from /api/settings: open it, rename it, move it, hide it. -->
+          <section class="ss-pane" data-sec="ws" data-find="open switch change board rename reorder hide add folder">
+      <div class="ss-ph"><h3>Workspaces</h3><p class="ss-scope">For everyone who uses this VaultOS. It opens on the first one that isn&#39;t hidden.</p></div>
+      <div id="bd-manage" class="bd-manage">
+      <div class="ss-box">
+        <div id="bd-list" class="bd-list"></div>
+      </div>
+        <p class="su-err" id="bd-err" aria-live="polite"></p>
+      <h4 class="ss-bh">Add another</h4>
+      <div class="ss-box">
+        <form id="bd-add" class="su-field bd-add" novalidate>
+          <label for="bd-add-name">Add a workspace</label>
+          <div class="bd-addrow">
+            <input id="bd-add-name" class="su-input" type="text" maxlength="60" placeholder="Workspace name" autocomplete="off" aria-describedby="bd-add-hint bd-add-name-err">
+            <button type="submit" class="su-btn">Add workspace</button>
+          </div>
+          <p class="su-hint" id="bd-add-hint">A new folder with a workspace's starter files.</p>
+          <p class="su-err" id="bd-add-name-err" aria-live="polite"></p>
+        </form>
+        <form id="bd-existing" class="su-field bd-add" novalidate>
+          <label for="bd-existing-dir">Add an existing folder</label>
+          <div class="bd-addrow" id="bd-existing-row">
+            <select id="bd-existing-dir" class="su-input" aria-describedby="bd-existing-hint bd-existing-err"></select>
+            <button type="submit" class="su-btn">Add folder</button>
+          </div>
+          <p class="su-hint" id="bd-existing-hint"></p>
+          <p class="su-err" id="bd-existing-err" aria-live="polite"></p>
+        </form>
+      </div>
+      </div>
+          </section>
+          <!-- Features: what is on for everyone on this VaultOS (settings.json). A change saves at once; the Reload bar
+               appears because a reload is when it takes effect. -->
+          <section class="ss-pane" data-sec="features" data-find="today calendar notes learn automations terminals">
+      <div class="ss-ph"><h3>Features</h3><p class="ss-scope">Turn parts of VaultOS on or off, for everyone who uses it.</p></div>
+      <h4 class="ss-bh">Pages</h4>
+      <div class="ss-box">
+      <div class="su-row">
+        <svg class="icon ss-ri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg><div class="su-row-t"><label class="su-label" for="ft-today">Today</label>
+          <p class="su-hint" id="ft-today-d">A daily page with habits, the day's tasks and a focus timer.</p></div>
+        <input type="checkbox" class="su-switch" id="ft-today" role="switch" aria-describedby="ft-today-d">
+      </div>
+      <div class="su-row ss-sub" id="ft-tz-row">
+        <div class="su-row-t"><label class="su-label" for="ft-tz">Time zone</label>
+          <p class="su-hint" id="ft-tz-hint">Your day starts at midnight here.</p>
+          <p class="su-err" id="ft-tz-err" aria-live="polite"></p></div>
+        <input id="ft-tz" class="su-input" type="text" list="ft-tzs" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="ft-tz-hint ft-tz-err">
+      </div>
+      <datalist id="ft-tzs"></datalist>
+      <div class="su-row">
+        <svg class="icon ss-ri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><div class="su-row-t"><label class="su-label" for="ft-cal">Calendar</label>
+          <p class="su-hint" id="ft-cal-d">A calendar with reminders that you and your agents can add to.</p></div>
+        <input type="checkbox" class="su-switch" id="ft-cal" role="switch" aria-describedby="ft-cal-d">
+      </div>
+      <div class="su-row">
+        <svg class="icon ss-ri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4M2 10h4M2 14h4M2 18h4"/><path d="M18.4 2.6a2.17 2.17 0 0 1 3 3L16 11l-4 1 1-4Z"/></svg><div class="su-row-t"><label class="su-label" for="ft-notes">Notes</label>
+          <p class="su-hint" id="ft-notes-d">Capture a thought from anywhere (the pen, or Ctrl+J) and the Notes mode.</p></div>
+        <input type="checkbox" class="su-switch" id="ft-notes" role="switch" aria-describedby="ft-notes-d">
+      </div>
+      <div class="su-row">
+        <svg class="icon ss-ri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg><div class="su-row-t"><label class="su-label" for="ft-learn">Learn</label>
+          <p class="su-hint" id="ft-learn-d">Notebooks for studying: sources, an agent, and images.</p></div>
+        <input type="checkbox" class="su-switch" id="ft-learn" role="switch" aria-describedby="ft-learn-d">
+      </div>
+      <!-- Learn's own settings: the Learn folder and the OpenRouter key Studio uses (learn.js). The key never comes back
+           from the server: only whether one is saved, where from, and its last four characters. -->
+      <div class="su-row ss-sub hidden" id="lr-row">
+        <div class="su-row-t"><span class="su-label" id="lr-row-l">Learn folder and image key</span>
+          <p class="su-hint" id="lr-sum"></p></div>
+        <button type="button" class="su-btn su-sm" id="lr-toggle" aria-expanded="false" aria-controls="lr-box" aria-describedby="lr-row-l">Set up</button>
+      </div>
+      <div class="ss-more hidden" id="lr-box">
+      <div class="lr-block"><label class="su-label" for="lr-dir">Learn folder</label>
+        <p class="su-hint">A folder in your vault. Each folder inside it is a notebook.</p>
+        <div class="lr-row"><input id="lr-dir" class="su-input" autocomplete="off" spellcheck="false"><button type="button" id="lr-dir-save" class="su-btn">Save and reload</button></div>
+        <p class="su-err" id="lr-dir-msg" aria-live="polite"></p></div>
+      <div class="lr-block"><label class="su-label" for="lr-key">OpenRouter key</label>
+        <p class="su-hint" id="lr-key-status">No key</p>
+        <div class="lr-row"><input id="lr-key" class="su-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-or-…">
+          <button type="button" id="lr-key-save" class="su-btn primary">Save</button></div>
+        <div class="lr-row"><button type="button" id="lr-key-test" class="su-btn su-sm">Test</button><button type="button" id="lr-key-remove" class="su-btn su-sm">Remove</button></div>
+        <p class="su-hint" id="lr-key-msg" aria-live="polite"></p>
+        <p class="su-hint">Studio uses it to make images, and OpenRouter picks the model. Create a key at openrouter.ai/keys.</p></div>
+      </div>
+      </div>
+      <h4 class="ss-bh">Agents</h4>
+      <div class="ss-box">
+      <div class="su-row">
+        <svg class="icon ss-ri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><div class="su-row-t"><label class="su-label" for="ft-auto">Automations</label>
+          <p class="su-hint" id="ft-auto-d">Scheduled agents that check in on your cards. Off by default.</p></div>
+        <input type="checkbox" class="su-switch" id="ft-auto" role="switch" aria-describedby="ft-auto-d">
+      </div>
+      <div class="su-row">
+        <svg class="icon ss-ri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><div class="su-row-t"><label class="su-label" for="ft-term">Terminals</label>
+          <p class="su-hint" id="ft-term-d"></p></div>
+        <input type="checkbox" class="su-switch" id="ft-term" role="switch" aria-describedby="ft-term-d">
+      </div>
+      </div>
+      <h4 class="ss-bh">Knowledge Base</h4>
+      <div class="ss-box">
+      <div class="su-row">
+        <svg class="icon ss-ri" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><div class="su-row-t"><label class="su-label" for="ft-morning">Morning read</label>
+          <p class="su-hint" id="ft-morning-d">Once each morning, one Knowledge Base article you haven't read in a while.</p></div>
+        <input type="checkbox" class="su-switch" id="ft-morning" role="switch" aria-describedby="ft-morning-d">
+      </div>
+      </div>
+      <p class="su-err" id="ft-err" aria-live="polite"></p>
+          </section>
+          <section class="ss-pane" data-sec="password" data-find="sign in security">
+      <div class="ss-ph"><h3>Password</h3><p class="ss-scope">The one password this VaultOS signs in with.</p></div>
+      <form id="pw-form" class="ss-box ss-pw" novalidate>
+        <div class="su-field">
+          <label for="pw-cur">Current password</label>
+          <input id="pw-cur" class="su-input" type="password" autocomplete="current-password" aria-describedby="pw-cur-err">
+          <p class="su-err" id="pw-cur-err" aria-live="polite"></p>
+        </div>
+        <div class="su-field">
+          <label for="pw-new">New password</label>
+          <input id="pw-new" class="su-input" type="password" autocomplete="new-password" aria-describedby="pw-new-hint pw-new-err">
+          <p class="su-hint" id="pw-new-hint">At least 8 characters. Browsers already signed in stay signed in.</p>
+          <p class="su-err" id="pw-new-err" aria-live="polite"></p>
+        </div>
+        <div class="su-field">
+          <label for="pw-new2">Confirm new password</label>
+          <input id="pw-new2" class="su-input" type="password" autocomplete="new-password" aria-describedby="pw-new2-err">
+          <p class="su-err" id="pw-new2-err" aria-live="polite"></p>
+        </div>
+        <p class="su-err" id="pw-err" aria-live="polite"></p>
+        <p class="ss-ok" id="pw-ok" role="status"></p>
+        <div class="ss-actions"><button type="submit" class="su-btn primary">Change password</button></div>
+      </form>
+          </section>
+          <!-- Agent: AgentForm.mountPicker in agent-form.js, as rows here and as tiles in setup step 4. Install and Sign in
+               open an ordinary VaultOS terminal. -->
+          <section class="ss-pane" data-sec="agent" data-find="claude code cursor pi codex antigravity copilot opencode kilo install">
+      <div class="ss-ph"><h3>Default agent</h3><p class="ss-scope">The agent that opens when you press Start agent on a card.</p></div>
+      <div class="ap" id="ag-picker"></div>
+      <p class="su-err" id="ag-err" aria-live="polite"></p>
+      <div class="su-custom" id="ag-custom">
+        <div class="su-custom-foot"><button type="button" class="su-btn" id="ag-custom-save">Save agent</button><p class="su-err" id="ag-custom-err" aria-live="polite"></p></div>
+      </div>
+          </section>
+          <!-- Connectors: connected once and added to every agent (connectors.js; app.js mounts it the first time the
+               section opens). -->
+          <section class="ss-pane" data-sec="connectors" data-find="sign in token mcp microsoft azure github">
+      <div class="ss-ph"><h3>Connectors</h3><p class="ss-scope">Sign in once, and every agent can use it. Your agents never see a password or token.</p></div>
+      <div class="ap cx" id="cx-pane"></div>
+          </section>
+          <!-- What an agent in a VaultOS terminal can use, read live from disk (/api/skills) plus a fixed list of
+               Claude Code's own commands. -->
+          <section class="ss-pane" data-sec="skills" data-find="commands slash">
+      <div class="ss-ph"><h3>Skills</h3><p class="ss-scope">Commands your agents know. Select one to copy it, then type it in a terminal.</p></div>
+      <input type="search" id="skills-search" class="ss-search" placeholder="Search skills" aria-label="Search skills">
+      <div id="skills-list"></div>
+          </section>
+        </div>
+        <div class="ss-reload hidden" id="ss-reload" role="status">
+          <span>Changes take effect when VaultOS reloads.</span>
+          <button type="button" class="su-btn primary su-sm" id="ss-reload-btn">Reload</button>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ---------- Today view (today.js builds it) ---------- -->
+    <div id="today-view"></div>
+
+    <!-- ---------- Board view ---------- -->
+    <div id="board-view" class="hidden">
+      <!-- Shown only while a batch chip has the board filtered. Never collapses cards —
+           they stay in their normal columns, there are just fewer of them. -->
+      <div id="batch-bar" class="batch-bar hidden"></div>
+      <main id="board" class="board"></main>
+      <button id="board-prev" class="board-nav board-nav-prev" type="button" aria-label="Scroll board left"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+      <button id="board-next" class="board-nav board-nav-next" type="button" aria-label="Scroll board right"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button>
+    </div>
+
+
+    <!-- ---------- Files view (Workbench) ---------- -->
+    <div id="files-view" class="hidden">
+      <div class="fx-layout" id="fx-layout">
+        <aside class="fx-side" id="fx-side">
+          <section class="fx-sec fx-recent-sec" id="fx-recent-sec">
+            <div class="fx-sec-head">
+              <button type="button" class="fx-sec-toggle" id="fx-recent-toggle" aria-expanded="true">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                Changed recently
+              </button>
+              <select id="fx-recent-hours" aria-label="How far back">
+                <option value="1">1h</option>
+                <option value="24" selected>24h</option>
+                <option value="168">7d</option>
+              </select>
+            </div>
+            <div id="fx-recent" class="fx-recent"></div>
+            <div class="fx-recent-resize" id="fx-recent-resize" title="Drag to resize · double-click to reset" aria-hidden="true"></div>
+          </section>
+          <section class="fx-sec fx-tree-sec">
+            <div class="fx-sec-head">
+              <span class="fx-sec-title" id="fx-tree-title">Vault</span>
+              <button type="button" class="fx-icon-btn" id="fx-refresh" title="Refresh the file list" aria-label="Refresh the file list"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+              <button type="button" class="fx-icon-btn" id="fx-collapse" title="Collapse all folders" aria-label="Collapse all folders"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><polyline points="17 18 12 13 7 18"/></svg></button>
+            </div>
+            <div id="fx-tree" class="fx-tree" role="tree"></div>
+          </section>
+        </aside>
+        <div class="fx-scrim" id="fx-scrim"></div>
+        <section class="fx-main">
+          <div class="fx-tabs-row">
+            <button type="button" class="fx-icon-btn fx-side-toggle" id="fx-side-toggle" title="Show the file tree" aria-label="Toggle file tree"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg></button>
+            <div id="fx-tabs" class="fx-tabs" role="tablist"></div>
+          </div>
+          <div id="fx-bar" class="fx-bar hidden"></div>
+          <div id="fx-view" class="fx-view"></div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ---------- Knowledge Base view ---------- -->
+    <!-- Notes mode (notes.js): Inbox and Main Notes on the left, the note on the right; one at a time on a phone. -->
+    <div id="notes-view" class="hidden">
+      <div class="nt-layout">
+        <section id="nt-list" class="nt-list" aria-label="Notes"></section>
+        <section id="nt-pane" class="nt-pane" aria-live="polite"></section>
+      </div>
+    </div>
+    <!-- Learn mode (learn.js): notebooks on the left, the notebook's terminal and file tabs in the middle, Studio on the
+         right; one pane at a time on a phone (#ln-switch). Tabs and documents reuse the Files classes (.fx-tab, .fx-doc…). -->
+    <div id="learn-view" class="hidden">
+      <div id="ln-switch" class="seg ln-switch" role="tablist" aria-label="Learn pane">
+        <button type="button" role="tab" data-v="notebook" aria-selected="true">Notebook</button>
+        <button type="button" role="tab" data-v="study" aria-selected="false">Study</button>
+        <button type="button" role="tab" data-v="studio" aria-selected="false">Studio</button>
+      </div>
+      <div id="ln-layout" class="ln-layout ln-v-notebook">
+        <aside id="ln-side" class="ln-side" aria-labelledby="ln-side-h">
+          <div class="ln-head"><h2 id="ln-side-h">Notebooks</h2>
+            <button type="button" id="ln-side-fold" class="ghost ln-fold" aria-label="Hide the notebooks" title="Hide the notebooks"></button></div>
+          <div id="ln-list" class="ln-list" role="tree" aria-label="Notebooks and their files"></div>
+          <div id="ln-foot" class="ln-foot"></div>
+        </aside>
+        <button type="button" id="ln-side-rail" class="ghost ln-rail ln-rail-l hidden" aria-label="Show the notebooks" title="Show the notebooks"></button>
+        <!-- Add YouTube video: a link in, a transcript into Sources/ (one import per notebook; it runs on if closed). -->
+        <div id="ln-yt-dlg" class="ln-dlg hidden" role="dialog" aria-modal="true" aria-labelledby="ln-yt-h">
+          <form id="ln-yt-form" class="ln-dlg-card">
+            <h2 id="ln-yt-h">Add YouTube video</h2>
+            <p class="su-hint">Paste a video or playlist link. The transcript is saved in this notebook's Sources.</p>
+            <div class="ln-first-row"><input id="ln-yt-url" class="su-input" autocomplete="off" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…" aria-label="YouTube link">
+              <button type="submit" id="ln-yt-go" class="su-btn primary">Import</button></div>
+            <div id="ln-yt-ask" class="ln-yt-ask hidden"><p>This link is a video in a playlist. Import:</p>
+              <button type="button" id="ln-yt-video" class="su-btn su-sm">This video</button><button type="button" id="ln-yt-list" class="su-btn su-sm">Whole playlist</button></div>
+            <p id="ln-yt-msg" class="su-err" aria-live="polite"></p>
+            <p id="ln-yt-status" class="ln-yt-status" aria-live="polite"></p>
+            <div class="ln-dlg-acts"><button type="button" id="ln-yt-close" class="su-btn">Close</button></div>
+          </form>
+        </div>
+        <section id="ln-main" class="ln-main" aria-label="Study">
+          <div id="ln-tabs" class="fx-tabs ln-tabs" role="tablist" aria-label="Open in this notebook"></div>
+          <div id="ln-term" class="ln-term"></div>
+          <div id="ln-doc" class="fx-view ln-doc hidden" aria-live="polite"></div>
+        </section>
+        <button type="button" id="ln-studio-rail" class="ghost ln-rail ln-rail-r hidden" aria-label="Show Studio" title="Show Studio"></button>
+        <aside id="ln-studio" class="ln-studio" aria-labelledby="ln-studio-h">
+          <div class="ln-head"><h2 id="ln-studio-h">Studio</h2>
+            <button type="button" id="ln-studio-fold" class="ghost ln-fold" aria-label="Hide Studio" title="Hide Studio"></button></div>
+          <div id="ln-studio-body" class="ln-studio-body"></div>
+        </aside>
+      </div>
+    </div>
+    <!-- Automations mode (automations.js): the automations on the left, the runs (or one run) on the right; stacked on a phone. -->
+    <!-- Calendar mode (calendar.js): Agenda, Week or Month over /api/calendar, Recently deleted at the foot. A click opens a
+         small box (calendar-pop.js); #cal-panel is the full form. Text comes from CalendarView, escaped. -->
+    <div id="calendar-view" class="hidden">
+      <p id="cal-banner" class="cal-banner hidden" role="alert"></p>
+      <div id="cal-body" class="cal-body"></div>
+      <div class="cal-foot">
+        <button type="button" id="cal-deleted-btn" class="cal-link hidden" aria-expanded="false" aria-controls="cal-deleted">Recently deleted (0)</button>
+        <div id="cal-deleted" class="cal-deleted hidden"></div>
+      </div>
+    </div>
+    <div id="automations-view" class="hidden">
+      <div class="au-layout">
+        <section class="au-col au-list-col" aria-labelledby="au-list-h">
+          <div class="au-col-head"><h2 id="au-list-h">Automations</h2><button type="button" id="au-new" class="su-btn su-sm">+ New</button></div>
+          <p id="au-off" class="au-off hidden">Automations are off. Turn them on in Settings → Features.</p>
+          <div id="au-list" class="au-list"></div>
+        </section>
+        <section class="au-col au-runs-col" aria-labelledby="au-runs-h">
+          <div id="au-runs-head" class="au-col-head"><h2 id="au-runs-h">Runs</h2>
+            <select id="au-filter" class="su-input au-filter" aria-label="Show runs of"><option value="">All</option></select></div>
+          <div id="au-current" class="au-current hidden" aria-live="polite"></div>
+          <div id="au-runs" class="au-runs"></div>
+          <div id="au-run" class="au-run hidden"></div>
+        </section>
+      </div>
+    </div>
+    <div id="kb-view" class="hidden">
+      <div class="kb-layout">
+        <button id="kb-sidebar-toggle" class="kb-sidebar-toggle" type="button" title="Browse collections" aria-label="Toggle collections panel" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg></button>
+        <div id="kb-scrim" class="kb-scrim"></div>
+        <section id="kb-list" class="kb-list"></section>
+        <section id="kb-reader" class="kb-reader"></section>
+      </div>
+    </div>
+
+    <!-- Phone-only bottom tab bar, inside #app so it stays hidden behind the
+         login screen (hidden above 700px — see "Mobile nav" in
+         styles.css). Each button just clicks its header twin, so there's one
+         code path per mode; app.js mirrors the active state back onto these. -->
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Sections">
+      <button type="button" data-for="mode-today" class="active"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v8M4.93 10.93l1.41 1.41M2 18h2M20 18h2M19.07 10.93l-1.41 1.41M22 22H2M8 6l4-4 4 4M16 18a4 4 0 0 0-8 0"/></svg><span>Today</span></button>
+      <button type="button" data-for="mode-board"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="18" rx="1.5"/><rect x="14" y="3" width="7" height="11" rx="1.5"/></svg><span>Board</span></button>
+      <button type="button" data-for="mode-calendar" class="hidden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h18"/></svg><span>Calendar</span></button>
+      <button type="button" id="mnav-files" data-for="mode-files" class="hidden"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span>Files</span></button>
+      <button type="button" id="mnav-kb" data-for="mode-kb" aria-label="Knowledge Base"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg><span>Knowledge<span class="mn-long"> Base</span></span></button>
+      <button type="button" id="mnav-more" aria-haspopup="dialog" aria-expanded="false" aria-controls="more-sheet"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span>More</span><span class="cal-bell-n hidden" aria-hidden="true"></span></button>
+    </nav>
+    <!-- Phone: More (sidebar.js) holds what the tab bar has no room for. Each row clicks its twin in the sidebar. -->
+    <div id="more-scrim" class="more-scrim hidden"></div>
+    <section id="more-sheet" class="more-sheet hidden" role="dialog" aria-modal="true" aria-label="More">
+      <button type="button" id="more-ws" class="more-row more-ws hidden" aria-haspopup="menu" aria-expanded="false" aria-controls="ws-menu"><span class="nv-ws-init" aria-hidden="true"></span><span class="nv-lbl more-ws-name"></span><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button type="button" id="more-due" class="more-row hidden" data-for="cal-bell"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg><span class="nv-lbl">Reminders</span><span class="cal-bell-n hidden"></span></button>
+      <button type="button" class="more-row" data-for="search-btn"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg><span class="nv-lbl">Search</span></button>
+      <button type="button" class="more-row" data-for="mode-files"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg><span class="nv-lbl">Files</span></button>
+      <button type="button" class="more-row hidden" data-for="mode-notes"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4M2 10h4M2 14h4M2 18h4"/><path d="M18.4 2.6a2.17 2.17 0 0 1 3 3L16 11l-4 1 1-4Z"/></svg><span class="nv-lbl">Notes</span></button>
+      <button type="button" class="more-row hidden" data-for="mode-learn"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 10 12 5 2 10l10 5 10-5Z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg><span class="nv-lbl">Learn</span></button>
+      <button type="button" class="more-row hidden" data-for="mode-automations"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg><span class="nv-lbl">Automations</span></button>
+      <button type="button" class="more-row hidden" data-for="capture-btn"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg><span class="nv-lbl">New thought</span></button>
+      <button type="button" class="more-row" data-for="termbtn"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg><span class="nv-lbl">Terminals</span></button>
+      <button type="button" class="more-row" data-for="refresh"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg><span class="nv-lbl">Reload VaultOS</span></button>
+      <button type="button" class="more-row" data-for="setbtn"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span class="nv-lbl">Settings</span></button>
+    </section>
+  </div>
+
+  <!-- Automation builder (automations.js): a right-hand panel like the task drawer, full screen on a phone.
+       Top half: the agent (who and what). Bottom half: when it runs and on which cards. -->
+  <!-- The calendar's entry panel (calendar.js): the Automations builder's panel, full screen on a phone. -->
+  <div id="cal-scrim" class="scrim hidden"></div>
+  <aside id="cal-panel" class="drawer view-side au-builder cal-panel hidden" role="dialog" aria-modal="true" aria-labelledby="ce-head">
+    <div class="drawer-head">
+      <div><h2 id="ce-head">New entry</h2></div>
+      <button id="ce-more" class="ghost" type="button" aria-label="View options" aria-haspopup="menu" aria-expanded="false" aria-controls="ce-more-menu" data-tip="View"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+      <button id="ce-close" class="ghost" type="button" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4 4 20"/><path d="m4 4 16 16"/></svg></button>
+      <!-- The task drawer's three views, for this panel (calendar.js); remembered apart from the task's choice. -->
+      <div id="ce-more-menu" class="fx-menu more-menu hidden" role="menu" aria-label="Entry view">
+        <div class="more-label" id="ce-view-label" role="presentation">View as</div>
+        <div role="group" aria-labelledby="ce-view-label">
+        <button type="button" role="menuitemradio" aria-checked="false" data-v="side"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="14" y1="3" x2="14" y2="21"/></svg>Side panel</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-v="center"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>Centred</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-v="full"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>Full screen</button>
+        </div>
+      </div>
+    </div>
+    <form id="ce-form" class="ab-form ce-form" novalidate>
+      <div class="su-field"><label for="ce-title">Title</label>
+        <input id="ce-title" class="su-input" type="text" maxlength="120" autocomplete="off" placeholder="Dentist" aria-describedby="ce-title-err">
+        <p class="su-err" id="ce-title-err" aria-live="polite"></p></div>
+      <div class="ce-daterow">
+        <div class="su-field"><label for="ce-date">Date</label>
+          <input id="ce-date" class="su-input" type="date" aria-describedby="ce-date-err">
+          <p class="su-err" id="ce-date-err" aria-live="polite"></p></div>
+        <div class="su-row ce-allday"><div class="su-row-t"><label class="su-label" for="ce-allday">All day</label></div>
+          <input type="checkbox" class="su-switch" id="ce-allday" role="switch" aria-describedby="ce-allDay-err"></div>
+      </div>
+      <p class="su-err" id="ce-allDay-err" aria-live="polite"></p>
+      <div id="ce-times" class="ab-two">
+        <div class="su-field"><label for="ce-start">Start</label>
+          <input id="ce-start" class="su-input" type="time" aria-describedby="ce-start-err">
+          <p class="su-err" id="ce-start-err" aria-live="polite"></p></div>
+        <div class="su-field"><label for="ce-end">End (optional)</label>
+          <input id="ce-end" class="su-input" type="time" aria-describedby="ce-end-err">
+          <p class="su-err" id="ce-end-err" aria-live="polite"></p></div>
+      </div>
+      <div class="su-field"><span class="su-label" id="ce-repeat-l">Repeat</span>
+        <div id="ce-repeat" class="ab-chips" role="group" aria-labelledby="ce-repeat-l"></div>
+        <div id="ce-days" class="ab-chips ce-days hidden" role="group" aria-label="Repeat on"></div>
+        <p id="ce-until-row" class="su-hint ce-until hidden">
+          <span id="ce-until-none">Until: no end date · <button type="button" id="ce-until-add" class="cal-link">set one</button></span>
+          <span id="ce-until-set" class="hidden"><label for="ce-until">Until</label> <input id="ce-until" class="su-input ce-until-in" type="date">
+            <button type="button" id="ce-until-clear" class="cal-link">no end date</button></span>
+        </p>
+        <p class="su-err" id="ce-repeat-err" aria-live="polite"></p>
+        <p class="su-err" id="ce-skip-err" aria-live="polite"></p></div>
+      <div class="su-field"><span class="su-label" id="ce-ping-l">Ping me</span>
+        <div id="ce-ping" class="ab-chips" role="group" aria-labelledby="ce-ping-l"></div>
+        <p class="su-err" id="ce-ping-err" aria-live="polite"></p></div>
+      <div class="su-field"><span class="su-label" id="ce-card-l">Card</span>
+        <div class="ce-card">
+          <button type="button" id="ce-card-chip" class="cal-chip cal-card hidden"></button>
+          <span id="ce-card-edit" class="hidden"><button type="button" id="ce-card-open" class="cal-link">Open</button> · <button type="button" id="ce-card-change" class="cal-link">Change</button> · <button type="button" id="ce-card-remove" class="cal-link">Remove</button></span>
+          <button type="button" id="ce-card-link" class="su-btn su-sm">Link a card…</button>
+        </div>
+        <div id="ce-card-pick" class="ce-pick hidden">
+          <input id="ce-card-q" class="su-input" type="search" placeholder="Search card titles" autocomplete="off" aria-labelledby="ce-card-l" aria-controls="ce-card-res">
+          <ul id="ce-card-res" class="ce-pick-res"></ul>
+        </div>
+        <p class="su-err" id="ce-card-err" aria-live="polite"></p></div>
+      <div class="su-field"><label for="ce-note">Note</label>
+        <textarea id="ce-note" class="su-input ce-note" rows="3" maxlength="4000" aria-describedby="ce-note-err"></textarea>
+        <p class="su-err" id="ce-note-err" aria-live="polite"></p></div>
+      <!-- What an agent opened from this entry (the Agent button) is pointed at: links, a focus, and which agent. -->
+      <div class="su-field"><span class="su-label" id="ce-links-l">Links</span>
+        <ul id="ce-links" class="ce-links" aria-labelledby="ce-links-l"></ul>
+        <div><button type="button" id="ce-link-add" class="su-btn su-sm">+ Add link</button></div>
+        <p class="su-err" id="ce-links-err" aria-live="polite"></p></div>
+      <div class="su-field"><label for="ce-brief">For the agent</label>
+        <input id="ce-brief" class="su-input" type="text" maxlength="500" autocomplete="off" placeholder="What it should look at, e.g. whether the PR got a review" aria-describedby="ce-brief-err">
+        <p class="su-err" id="ce-brief-err" aria-live="polite"></p></div>
+      <div class="su-field"><label for="ce-agent">Agent</label>
+        <select id="ce-agent" class="su-input" aria-describedby="ce-agent-err"><option value="">Default</option></select>
+        <p class="su-err" id="ce-agent-err" aria-live="polite"></p></div>
+      <p id="ce-meta" class="ce-meta"></p>
+      <p class="su-err" id="ce-err" aria-live="polite"></p>
+    </form>
+    <div class="ab-foot">
+      <div id="ce-actions" class="ce-actions">
+        <button type="button" id="ce-delete" class="su-btn ab-danger hidden">Delete</button>
+        <button type="button" id="ce-skip" class="su-btn hidden" data-tip="Take this date off the calendar. The rest of the repeat stays.">Clear this date</button>
+        <button type="button" id="ce-clear" class="su-btn hidden" data-tip="Take it off the calendar. It stays in Recently deleted for 30 days.">Clear</button>
+        <span class="su-gap"></span>
+        <button type="button" id="ce-agent-btn" class="su-btn cal-agent hidden"></button>
+        <button type="button" id="ce-cancel" class="su-btn">Cancel</button>
+        <button type="button" id="ce-save" class="su-btn primary">Add</button>
+      </div>
+      <div id="ce-confirm" class="ce-actions hidden" role="group" aria-labelledby="ce-confirm-t">
+        <span id="ce-confirm-t" class="ce-confirm-t"></span>
+        <span class="su-gap"></span>
+        <button type="button" id="ce-del-one" class="su-btn">This one</button>
+        <button type="button" id="ce-del-all" class="su-btn ab-danger">Whole series</button>
+        <button type="button" id="ce-keep" class="su-btn">Keep it</button>
+      </div>
+    </div>
+  </aside>
+  <div id="au-scrim" class="scrim hidden"></div>
+  <aside id="au-builder" class="drawer view-side au-builder hidden" role="dialog" aria-modal="true" aria-labelledby="ab-title">
+    <div class="drawer-head">
+      <div><h2 id="ab-title">New automation</h2><p id="ab-origin" class="au-tag hidden"></p></div>
+      <button id="ab-close" class="ghost" type="button" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4 4 20"/><path d="m4 4 16 16"/></svg></button>
+    </div>
+    <form id="ab-form" class="ab-form" novalidate>
+      <h3 class="ab-sec">The agent</h3>
+      <div class="su-field"><label for="ab-name">Name</label>
+        <input id="ab-name" class="su-input" type="text" maxlength="60" autocomplete="off" placeholder="Morning check-in" aria-describedby="ab-name-err">
+        <p class="su-err" id="ab-name-err" aria-live="polite"></p></div>
+      <div class="su-field"><span class="su-label" id="ab-agent-l">Agent</span>
+        <div id="ab-agent" class="ab-agents" role="radiogroup" aria-labelledby="ab-agent-l"></div>
+        <p class="su-err" id="ab-agent-err" aria-live="polite"></p></div>
+      <div class="su-field hidden" id="ab-model-f"><label for="ab-model">Model</label>
+        <input id="ab-model" class="su-input" type="text" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" list="ab-model-list" placeholder="Cursor's default" aria-describedby="ab-model-hint ab-model-err">
+        <datalist id="ab-model-list"></datalist>
+        <p class="su-hint" id="ab-model-hint">Leave blank to use Cursor's default.</p>
+        <p class="su-err" id="ab-model-err" aria-live="polite"></p></div>
+      <div class="su-field" id="ab-conn-f">
+        <div class="su-row ab-conn-row"><div class="su-row-t"><label class="su-label" for="ab-conn">Look things up in connectors (read-only)</label></div>
+          <input type="checkbox" class="su-switch" id="ab-conn" role="switch" aria-describedby="ab-conn-hint ab-conn-err"></div>
+        <div id="ab-conn-list" class="ab-conn-list hidden" role="group" aria-label="Connectors it may look things up in"></div>
+        <p class="su-hint hidden" id="ab-conn-hint"></p>
+        <p class="su-err" id="ab-conn-err" aria-live="polite"></p></div>
+      <div class="su-field" id="ab-remind-f">
+        <div class="su-row ab-conn-row"><div class="su-row-t"><label class="su-label" for="ab-remind">Can add calendar reminders</label>
+          <p class="su-hint">The agent may put one reminder per card on the calendar, linked to the card. A trial only shows what it would add.</p></div>
+          <input type="checkbox" class="su-switch" id="ab-remind" role="switch" aria-describedby="ab-remind-hint ab-remind-err"></div>
+        <p class="su-hint hidden" id="ab-remind-hint"></p>
+        <p class="su-err" id="ab-remind-err" aria-live="polite"></p></div>
+      <div class="su-field"><span class="su-label" id="ab-runsOn-l">Runs on</span>
+        <div id="ab-runsOn" class="ab-levels ab-runs-on" role="radiogroup" aria-labelledby="ab-runsOn-l"></div>
+        <p class="su-err" id="ab-runsOn-err" aria-live="polite"></p></div>
+      <div class="su-field"><span class="su-label" id="ab-level-l">What it may change</span>
+        <div id="ab-level" class="ab-levels" role="radiogroup" aria-labelledby="ab-level-l"></div>
+        <p class="su-err" id="ab-level-err" aria-live="polite"></p></div>
+      <div class="su-field hidden" id="ab-newCards"><span class="su-label" id="ab-nc-l">New cards go to</span>
+        <div class="ab-two ab-nc-row">
+          <select id="ab-nc-board" class="su-input" aria-label="Board for new cards"></select>
+          <select id="ab-nc-folder" class="su-input" aria-label="Folder for new cards" aria-describedby="ab-nc-hint ab-newCards-err"></select>
+        </div>
+        <label class="ab-nc-max" for="ab-nc-max">Up to <input id="ab-nc-max" class="su-input ab-narrow" type="number" min="1" max="10" step="1"> new cards per run</label>
+        <p class="su-hint" id="ab-nc-hint"></p>
+        <p class="su-err" id="ab-newCards-err" aria-live="polite"></p></div>
+      <div class="su-field"><label for="ab-template">Start from</label>
+        <select id="ab-template" class="su-input ab-narrow"></select>
+        <p class="su-err" id="ab-template-err" aria-live="polite"></p></div>
+      <div class="su-field"><label for="ab-prompt" id="ab-prompt-l">What it should do on each card</label>
+        <textarea id="ab-prompt" class="su-input ab-prompt" rows="10" spellcheck="true" aria-describedby="ab-prompt-n ab-prompt-err"></textarea>
+        <p class="su-hint ab-count-n" id="ab-prompt-n"></p>
+        <p class="su-err" id="ab-prompt-err" aria-live="polite"></p>
+        <details class="ab-adds"><summary>What VaultOS adds</summary><pre id="ab-adds"></pre></details></div>
+
+      <h3 class="ab-sec" id="ab-when-h">When it runs, and on which cards</h3>
+      <div class="ab-two" id="ab-cards-f">
+        <div class="su-field"><label for="ab-board">Board</label><select id="ab-board" class="su-input"></select>
+          <p class="su-err" id="ab-board-err" aria-live="polite"></p></div>
+        <div class="su-row ab-subtasks"><div class="su-row-t"><label class="su-label" for="ab-subtasks">Include subtasks</label></div>
+          <input type="checkbox" class="su-switch" id="ab-subtasks" role="switch"></div>
+      </div>
+      <div class="su-field" id="ab-statuses-f"><span class="su-label" id="ab-statuses-l">Cards that are</span>
+        <div id="ab-statuses" class="ab-chips" role="group" aria-labelledby="ab-statuses-l"></div>
+        <p class="su-err" id="ab-statuses-err" aria-live="polite"></p></div>
+      <div id="ab-match" class="ab-match" aria-live="polite"></div>
+      <div class="ab-two">
+        <div class="su-field"><label for="ab-repeat">Repeat</label>
+          <select id="ab-repeat" class="su-input">
+            <option value="daily">Every day</option><option value="weekdays">Weekdays</option>
+            <option value="weekly">Weekly on…</option><option value="hours">Every few hours</option>
+          </select></div>
+        <div class="su-field" id="ab-time-f"><label for="ab-time">At</label><input id="ab-time" class="su-input" type="time" value="08:00"></div>
+        <div class="su-field hidden" id="ab-every-f"><label for="ab-every">Every</label><select id="ab-every" class="su-input"></select></div>
+        <div class="su-field hidden" id="ab-from-f"><label for="ab-from">Starting at</label><input id="ab-from" class="su-input" type="time" value="08:00"></div>
+      </div>
+      <div class="su-field hidden" id="ab-days-f"><span class="su-label" id="ab-days-l">On</span>
+        <div id="ab-days" class="ab-chips" role="group" aria-labelledby="ab-days-l"></div></div>
+      <p class="su-hint" id="ab-next"></p>
+      <p class="su-err" id="ab-schedule-err" aria-live="polite"></p>
+      <details class="ab-more"><summary>More</summary>
+        <div class="ab-two">
+          <div class="su-field" id="ab-section-f"><label for="ab-section">Card section heading</label>
+            <input id="ab-section" class="su-input" type="text" maxlength="40" autocomplete="off" aria-describedby="ab-section-hint ab-section-err">
+            <p class="su-hint" id="ab-section-hint">Replaced on every run.</p>
+            <p class="su-err" id="ab-section-err" aria-live="polite"></p></div>
+          <div class="su-field"><label for="ab-limit" id="ab-limit-l">Time limit per card (minutes)</label>
+            <input id="ab-limit" class="su-input ab-narrow" type="number" min="2" max="30" step="1" aria-describedby="ab-limit-err">
+            <p class="su-err" id="ab-limit-err" aria-live="polite"></p></div>
+        </div>
+      </details>
+      <p class="su-err" id="ab-err" aria-live="polite"></p>
+    </form>
+    <div class="ab-foot">
+      <button type="button" id="ab-delete" class="su-btn ab-danger hidden">Delete</button>
+      <button type="button" id="ab-dup" class="su-btn hidden">Duplicate</button>
+      <span class="su-gap"></span>
+      <button type="button" id="ab-save" class="su-btn">Save</button>
+      <button type="button" id="ab-save-run" class="su-btn primary">Save and run now</button>
+    </div>
+  </aside>
+
+  <!-- Task drawer (board view) -->
+  <aside id="drawer" class="drawer hidden">
+    <div class="drawer-head">
+      <div>
+        <h2 id="d-title"></h2>
+        <div id="d-path" class="path"></div>
+      </div>
+      <!-- Start agent / Go to agent: labelled, with the linked terminal's state as a dot. The tooltip says what it will do. -->
+      <button id="d-agent" class="ghost d-agent" type="button" aria-label="Start agent" data-tip="Start agent"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg><span class="d-agent-label">Agent</span><span class="agent-dot hidden"></span></button>
+      <!-- Everything else the drawer can do is in the More menu (more-menu.js): the task view, Show in Files, Refresh.
+           The items keep their ids / data-v, so their handlers (app.js, workbench.js) are bound the same way. -->
+      <button id="d-more" class="ghost" type="button" aria-label="More actions" aria-haspopup="menu" aria-expanded="false" aria-controls="d-more-menu" data-tip="More"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg></button>
+      <button id="d-close" class="ghost" aria-label="Close"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 4 4 20"/><path d="m4 4 16 16"/></svg></button>
+      <div id="d-more-menu" class="fx-menu more-menu hidden" role="menu" aria-label="Task actions">
+        <div class="more-label" id="d-view-label" role="presentation">View as</div>
+        <div role="group" aria-labelledby="d-view-label">
+        <button type="button" role="menuitemradio" aria-checked="false" data-v="side"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="14" y1="3" x2="14" y2="21"/></svg>Side panel</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-v="center"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>Centred</button>
+        <button type="button" role="menuitemradio" aria-checked="false" data-v="full"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>Full screen</button>
+        </div>
+        <div class="more-sep" role="separator"></div>
+        <button id="d-files" type="button" role="menuitem"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>Show in Files</button>
+        <button id="d-refresh" type="button" role="menuitem" title="Re-read task.md from disk"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>Refresh task</button>
+      </div>
+    </div>
+    <!-- Back to the task this one's `batch:` points at. Hidden for a standalone task and
+         for a batch with no parent task.md. -->
+    <div id="d-parent" class="d-parent hidden"></div>
+    <!-- One row: which column of the board this task is sitting in (said in words
+         instead of left implied by whichever card you clicked), then the frontmatter
+         that used to sit in its own #d-meta strip below. The status chip doubles as
+         the changer — a real <select> laid transparently over the pill, so there's
+         one control rather than a label and a dropdown saying the same thing. -->
+    <div id="d-facts" class="d-facts"></div>
+    <div id="d-kb-link"></div>
+    <div id="d-docs"></div>
+    <!-- Batch fan-out: every task.md declaring this one's id as its `batch:`. Empty and
+         hidden for a task with no children, which is all but a handful of them. -->
+    <div id="d-subtasks" class="subtasks hidden"></div>
+    <div id="d-body" class="markdown"></div>
+  </aside>
+  <!-- Diagram viewer (pan/zoom lightbox, opened from a thumbnail in an article or task) -->
+  <div id="dgview" class="dgview hidden" role="dialog" aria-modal="true" aria-labelledby="dgv-title">
+    <div class="dgv-panel">
+      <div class="dgv-head">
+        <div class="dgv-titles">
+          <h2 id="dgv-title"></h2>
+          <div id="dgv-path" class="path"></div>
+        </div>
+        <div class="dgv-controls" role="group" aria-label="Zoom">
+          <button id="dgv-out" class="ghost" title="Zoom out (−)" aria-label="Zoom out"></button>
+          <span id="dgv-zoom" class="dgv-zoom">100%</span>
+          <button id="dgv-in" class="ghost" title="Zoom in (+)" aria-label="Zoom in"></button>
+          <button id="dgv-fit" class="ghost" title="Fit to window (0)" aria-label="Fit to window"></button>
+        </div>
+        <button id="dgv-close" class="ghost" title="Close (Esc)" aria-label="Close"></button>
+      </div>
+      <div id="dgv-stage" class="dgv-stage"></div>
+      <div class="dgv-foot">
+        <p id="dgv-desc" class="dgv-desc hidden"></p>
+        <span class="dgv-hint">Drag to pan · scroll to zoom · <kbd>0</kbd> fit · <kbd>Esc</kbd> close</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Doc viewer (guides / other .md files that sit beside a task.md) -->
+  <div id="docview" class="dgview hidden" role="dialog" aria-modal="true" aria-labelledby="docv-title">
+    <div class="dgv-panel docv-panel">
+      <div class="dgv-head">
+        <div class="dgv-titles">
+          <h2 id="docv-title"></h2>
+          <div id="docv-path" class="path"></div>
+        </div>
+        <button id="docv-refresh" class="ghost" title="Re-read this file from disk" aria-label="Refresh"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+        <button id="docv-close" class="ghost" title="Close (Esc)" aria-label="Close"></button>
+      </div>
+      <div id="docv-body" class="markdown docv-body"></div>
+    </div>
+  </div>
+
+
+  <!-- Terminal dock (Workbench). Lives outside the views so the shells survive
+       every mode switch; body.dock-open shrinks the views to make room. -->
+  <section id="term-dock" class="term-dock hidden" aria-label="Terminals">
+    <div class="term-resize" id="term-resize" title="Drag to resize" aria-hidden="true"></div>
+    <div id="term-slot-dock" class="term-slot">
+      <!-- Filled by createTermWorkspace() in termui.js. -->
+      <div id="term-area"></div>
+    </div>
+  </section>
+
+
+
+  <div id="scrim" class="scrim hidden"></div>
+  <div id="toast" class="toast hidden"></div>
+  <!-- The capture box (capture.js): one textarea, Save. Esc or a click outside keeps the draft for next time. -->
+  <div id="cp-box" class="cp hidden">
+    <div class="cp-card" role="dialog" aria-modal="true" aria-labelledby="cp-title">
+      <div class="cp-head"><h2 id="cp-title">New thought</h2><button type="button" class="ghost cp-close" id="cp-close" aria-label="Close (keeps the draft)"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>
+      <textarea id="cp-text" rows="6" placeholder="What's on your mind?" aria-labelledby="cp-title" enterkeyhint="enter"></textarea>
+      <p id="cp-err" class="cp-err" aria-live="polite"></p>
+      <div class="cp-foot"><span class="cp-hint" id="cp-hint">Ctrl+Enter saves. Esc keeps it for later.</span><button type="button" id="cp-save" class="su-btn primary">Save</button></div>
+    </div>
+  </div>
+  <!-- The morning read (kb-morning.js): once a day, one Knowledge Base article to pick back up. -->
+  <div id="km-scrim" class="km-scrim hidden"></div>
+  <section id="km-card" class="km-card hidden" role="dialog" aria-modal="true" aria-labelledby="km-title" aria-describedby="km-reason">
+    <div class="km-eyebrow" id="km-eyebrow"></div>
+    <h2 class="km-title" id="km-title"></h2>
+    <p class="km-excerpt" id="km-excerpt"></p>
+    <p class="km-meta" id="km-meta"></p>
+    <p class="km-reason" id="km-reason"></p>
+    <div class="km-actions">
+      <button type="button" class="su-btn primary" id="km-read">Read now</button>
+      <button type="button" class="su-btn" id="km-later">Not today</button>
+      <button type="button" class="km-skip" id="km-skip">Skip this one</button>
+    </div>
+  </section>
+
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/vendor/addon-web-links.js"></script>
+  <script src="/vendor/addon-webgl.js"></script>
+  <script src="/vendor/addon-unicode11.js"></script>
+  <script src="dialog.js"></script>
+  <script src="term.js"></script>
+  <script src="termdrop.js"></script>
+  <script src="agent-marks.js"></script>
+  <script src="automation-core.js"></script>
+  <script src="calendar-core.js"></script>
+  <script src="calendar-view.js"></script>
+  <script src="calendar-agent.js"></script>
+  <script src="calendar-clear.js"></script>
+  <script src="settings-core.js"></script>
+  <script src="agent-form.js"></script>
+  <script src="more-menu.js"></script>
+  <script src="ctx-menu.js"></script>
+  <script src="menu-core.js"></script>
+  <script src="connectors.js"></script>
+  <script src="termtree.js"></script>
+  <script src="termmark.js"></script>
+  <script src="termside.js"></script>
+  <script src="termpick.js"></script>
+  <script src="termkeys.js"></script>
+  <script src="termtoast.js"></script>
+  <script src="termui.js"></script>
+  <script src="purify.min.js"></script>
+  <script src="safe-html.js"></script>
+  <script src="search-core.js"></script>
+  <script src="notes-core.js"></script>
+  <script src="learn-core.js"></script>
+  <script src="modes-core.js"></script>
+  <script src="reference-core.js"></script>
+  <script src="board-core.js"></script>
+  <script src="board-cache.js"></script>
+  <script src="board-motion.js"></script>
+  <script src="sidebar-core.js"></script>
+  <script src="sidebar.js"></script>
+  <script src="recent-core.js"></script>
+  <script src="app.js"></script>
+  <script src="recent.js"></script>
+  <script src="settings-find.js"></script>
+  <script src="today-next.js"></script>
+  <script src="today.js"></script>
+  <script src="kb-morning.js"></script>
+  <script src="sheet-core.js"></script>
+  <script src="sheet-grid.js"></script>
+  <script src="sheet-files.js"></script>
+  <script src="text-edit.js"></script>
+  <script src="workbench.js"></script>
+  <script src="menus.js"></script>
+  <script src="search-panel.js"></script>
+  <script src="notes.js"></script>
+  <script src="calendar-pop.js"></script>
+  <script src="calendar.js"></script>
+  <script src="calendar-due.js"></script>
+  <script src="capture.js"></script>
+  <script src="automations.js"></script>
+  <script src="learn.js"></script>
+</body>
+</html>
